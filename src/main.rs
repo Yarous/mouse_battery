@@ -1,6 +1,6 @@
 mod battery;
 
-use std::{env, process::ExitCode};
+use std::{env, fs, path::Path, process::ExitCode};
 
 use gtk::{gio, glib, prelude::*};
 use libappindicator::{AppIndicator, AppIndicatorStatus};
@@ -30,6 +30,8 @@ fn main() -> ExitCode {
 
 fn run_indicator() -> battery::Result<()> {
     gtk::init()?;
+    let icons = glib::user_runtime_dir().join(ID);
+    write_charging_icons(&icons)?;
     let mut indicator = AppIndicator::new(ID, UNAVAILABLE_ICON);
     indicator.set_title(TITLE);
     indicator.set_icon_full(UNAVAILABLE_ICON, UNAVAILABLE);
@@ -54,7 +56,10 @@ fn run_indicator() -> battery::Result<()> {
                 match &reading {
                     Ok(battery) => {
                         let icon = if battery.charging == Some(true) {
-                            charging_icon(battery.percent)
+                            icons
+                                .join(format!("charging-{}.svg", charging_level(battery.percent)))
+                                .to_string_lossy()
+                                .into_owned()
                         } else {
                             MOUSE_ICON.to_owned()
                         };
@@ -81,27 +86,44 @@ fn run_indicator() -> battery::Result<()> {
     Ok(())
 }
 
-fn charging_icon(percent: u8) -> String {
-    if percent == 100 {
-        return "battery-level-100-charged-symbolic".into();
+fn write_charging_icons(directory: &Path) -> battery::Result<()> {
+    fs::create_dir_all(directory)?;
+    for level in 0..=10 {
+        let fill_top = 13 - level;
+        let svg = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <g fill="#fff">
+    <rect x="1.75" y="2.5" width="8.5" height="12" rx="1.25" fill="none" stroke="#fff" stroke-width="1.25"/>
+    <rect x="4.5" y="0.75" width="3" height="1.75" rx="0.5"/>
+    <rect x="3.25" y="{fill_top}.5" width="5.5" height="{level}"/>
+    <path d="M14.1 4.2 10.9 9.2h2l-.6 3.9 3.3-5.1h-2.1z"/>
+  </g>
+</svg>"##
+        );
+        glib::file_set_contents(
+            directory.join(format!("charging-{level}.svg")),
+            svg.as_bytes(),
+        )?;
     }
+    Ok(())
+}
 
-    let fill = ((percent + 5) / 10).min(9) * 10;
-    format!("battery-level-{fill}-charging-symbolic")
+fn charging_level(percent: u8) -> u8 {
+    if percent >= 100 {
+        10
+    } else {
+        ((percent + 5) / 10).min(9)
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::charging_icon;
+    use super::charging_level;
 
     #[test]
     fn charging_icon_tracks_fill_until_the_battery_is_full() {
-        for (percent, fill) in [(0, 0), (13, 10), (54, 50), (55, 60), (99, 90)] {
-            assert_eq!(
-                charging_icon(percent),
-                format!("battery-level-{fill}-charging-symbolic")
-            );
+        for (percent, level) in [(0, 0), (13, 1), (54, 5), (55, 6), (99, 9), (100, 10)] {
+            assert_eq!(charging_level(percent), level);
         }
-        assert_eq!(charging_icon(100), "battery-level-100-charged-symbolic");
     }
 }

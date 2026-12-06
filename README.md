@@ -4,7 +4,7 @@ See your Razer mouse's battery percentage in the GNOME top bar. The reading upda
 
 | Icon | Meaning |
 | --- | --- |
-| Battery with a lightning bolt | The mouse is charging. The fill shows the approximate charge in 10% steps. |
+| White battery with a lightning bolt | The mouse is charging. The fill shows the approximate charge in 10% steps. |
 | Mouse | A reading is available. Charging is off or unknown. |
 | Missing battery | The panel shows `—` when it can't read the charge. |
 
