@@ -4,7 +4,7 @@ See your Razer mouse's battery percentage in the GNOME top bar. The reading upda
 
 | Icon | Meaning |
 | --- | --- |
-| Power adapter | The mouse is charging. |
+| Battery with a lightning bolt | The mouse is charging. The fill shows the approximate charge in 10% steps. |
 | Mouse | A reading is available. Charging is off or unknown. |
 | Missing battery | The panel shows `—` when it can't read the charge. |
 
@@ -71,3 +71,7 @@ sudo udevadm control --reload-rules
 ```
 
 The USB requests use the battery commands documented in the [OpenRazer driver](https://github.com/openrazer/openrazer/blob/master/driver/razerchromacommon.c).
+
+## License
+
+Razer Battery is licensed under the [GNU General Public License, version 3](LICENSE).
