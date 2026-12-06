@@ -1,3 +1,5 @@
+mod vendors;
+
 use std::{io, thread, time::Duration};
 
 use hidapi::{HidApi, HidDevice};
@@ -12,7 +14,7 @@ const TRANSACTION: u8 = 0x1f;
 const GET_BATTERY: u8 = 0x80;
 const GET_CHARGING: u8 = 0x84;
 
-pub(super) fn read_viper_v3_pro() -> Result<Reading> {
+pub(super) fn read() -> Result<Reading> {
     let api = HidApi::new()?;
     let mut last_error = None;
 
@@ -34,7 +36,21 @@ pub(super) fn read_viper_v3_pro() -> Result<Reading> {
         }
     }
 
-    Err(last_error.unwrap_or_else(|| "No Razer mouse is reporting battery data".into()))
+    vendors::read(&api).unwrap_or_else(|| {
+        Err(last_error.unwrap_or_else(|| "No mouse is reporting battery data".into()))
+    })
+}
+
+pub(super) fn udev_rules() {
+    print!("{}", include_str!("../../70-razer-viper-battery.rules"));
+    vendors::udev_rules();
+}
+
+pub(super) fn list_usb() {
+    for product in [VIPER_V3_PRO_CABLE, VIPER_V3_PRO_RECEIVER] {
+        println!("{RAZER:04x}:{product:04x}\tRazer Viper V3 Pro");
+    }
+    vendors::list_usb();
 }
 
 fn read_device(device: HidDevice) -> Result<Reading> {

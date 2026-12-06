@@ -5,8 +5,8 @@ use std::{env, fs, path::Path, process::ExitCode};
 use gtk::{gio, glib, prelude::*};
 use libappindicator::{AppIndicator, AppIndicatorStatus};
 
-const TITLE: &str = "Razer mouse battery";
-const ID: &str = "razer-mouse-battery";
+const TITLE: &str = "Mouse Battery";
+const ID: &str = "mouse-battery";
 const POLL_INTERVAL_SECS: u32 = 30;
 const UNAVAILABLE: &str = "Battery unavailable";
 const MOUSE_ICON: &str = "input-mouse-symbolic";
@@ -18,7 +18,15 @@ fn main() -> ExitCode {
         [argument] if argument == "--once" => {
             battery::read().map(|reading| println!("{}%", reading.percent))
         }
-        _ => Err("Usage: razer-battery [--once]".into()),
+        [argument] if argument == "--udev-rules" => {
+            battery::udev_rules();
+            Ok(())
+        }
+        [argument] if argument == "--list-usb" => {
+            battery::list_usb();
+            Ok(())
+        }
+        _ => Err("Usage: mouse-battery [--once | --list-usb | --udev-rules]".into()),
     };
 
     if let Err(error) = result {

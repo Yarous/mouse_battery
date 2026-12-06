@@ -1,9 +1,9 @@
 [Unit]
-Description=Razer mouse battery indicator
+Description=Mouse battery indicator
 PartOf=graphical-session.target
 
 [Service]
-ExecStart=%h/.local/bin/razer-battery
+ExecStart=%h/.local/bin/mouse-battery
 Restart=on-failure
 RestartSec=5s
 

@@ -24,8 +24,16 @@ impl Reading {
 }
 
 pub fn read() -> Result<Reading> {
-    match dbus::openrazer().or_else(dbus::upower) {
+    match dbus::upower().or_else(dbus::bluez).or_else(dbus::openrazer) {
         Some(reading) => Ok(reading),
-        None => hid::read_viper_v3_pro(),
+        None => hid::read(),
     }
+}
+
+pub fn udev_rules() {
+    hid::udev_rules();
+}
+
+pub fn list_usb() {
+    hid::list_usb();
 }

@@ -1,9 +1,9 @@
 [package]
-name = "razer-battery"
-version = "0.2.0"
+name = "mouse-battery"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.85"
-description = "Razer mouse battery indicator for GNOME"
+description = "Mouse battery indicator for GNOME"
 license = "GPL-3.0-only"
 
 [dependencies]
