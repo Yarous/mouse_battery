@@ -12,18 +12,149 @@ Mouse Battery shows a mouse's charge in the GNOME top bar. It checks for a new r
 
 If [UPower](https://upower.freedesktop.org/docs/Device.html) reports a mouse's battery percentage, the indicator can display it. It can also read connected Bluetooth mice through [BlueZ](https://github.com/bluez/bluez/blob/master/doc/org.bluez.Battery.rst) and supported Razer models through [OpenRazer](https://openrazer.github.io/).
 
-Some receivers send battery data over a vendor HID interface. These families have a built-in USB reader. Check `--list-usb` for the receiver and cable IDs, since revisions of the same model can use different hardware.
+One mouse appears in the panel. The indicator takes the first available level from UPower, BlueZ, OpenRazer or direct USB, in that order. Those system services discover their own devices. Their coverage depends on the installed driver and the way the mouse is connected.
 
-| Models and families | USB reader |
+### Direct USB models
+
+Match the receiver or cable ID from `lsusb` against this list. Several mice can share one receiver ID, and the same model can ship with different hardware. Logitech receivers need a paired mouse that reports a percentage through HID++ 2.0. The direct readers are based on device reports and upstream protocol work. Local hardware testing covers the Viper V3 Pro.
+
+| Mouse or receiver family | USB VID:PID |
 | --- | --- |
-| Logitech Bolt, Unifying and listed LIGHTSPEED receivers | HID++ 2.0 percentage reports from paired mice |
-| SteelSeries Aerox 3, 5 and 9 Wireless, Prime and Prime Mini Wireless, Rival 3 Wireless and Gen 2 | SteelSeries battery reports |
-| ATK A9 and X1 variants, VXE R1 variants, VGN Dragonfly 4K, Pulsar X2 and CrazyLight variants | CompX battery reports |
-| MCHOSE A5 Pro Max, A7 V2, G7 and M7/L7 variants | MCHOSE feature or input reports |
-| Attack Shark R5 Ultra, R6, R8, M5 Ultra, R11 Ultra, R1, X6, X11 and X3 Max | Feature, CompX or receiver status reports |
-| Razer Viper V3 Pro, LAMZU Maya X and Atlantis or Thorn variants, WLmouse Beast X variants, and listed VAXEE, Rapoo and other receivers | Model-specific battery reports |
-
-One mouse appears in the panel. The indicator takes the first available percentage from UPower, BlueZ, OpenRazer or direct USB, in that order. A model needs to report a numeric battery level. Some models report only a low-battery warning, and some have no accessible battery data on Linux.
+| AJAZZ AJ179 V2 | `3554:f514` |
+| ARDOR GAMING Alpha | `3554:f539` |
+| ARDOR GAMING Phantom Pro | `3554:f5c4` |
+| ARDOR GAMING Phantom Pro V2 | `3554:f52d` |
+| ASUS ROG Chakram | `0b05:18e3`, `0b05:18e5` |
+| ASUS ROG Chakram X | `0b05:1a18`, `0b05:1a1a` |
+| ASUS ROG Gladius III Aimpoint | `0b05:1a70`, `0b05:1a72` |
+| ASUS ROG Gladius III EVA-02 | `0b05:1b0a`, `0b05:1b0c` |
+| ASUS ROG Gladius III Wireless | `0b05:197d`, `0b05:197f` |
+| ASUS ROG Harpe Ace Aim Lab Edition | `0b05:1a92`, `0b05:1a94` |
+| ASUS ROG Harpe Ace Extreme | `0b05:1b67` |
+| ASUS ROG Harpe Ace Mini | `0b05:1b63` |
+| ASUS ROG Harpe II Ace | `0b05:1c69` |
+| ASUS ROG Harpe II Ace / Extreme (SpeedNova receiver) | `0b05:1ad0` |
+| ASUS ROG Keris EVA Edition | `0b05:1a57`, `0b05:1a59` |
+| ASUS ROG Keris II Ace | `0b05:1b16` |
+| ASUS ROG Keris II Origin | `0b05:1c0c` |
+| ASUS ROG Keris II Origin KJP | `0b05:1d4c` |
+| ASUS ROG Keris Wireless | `0b05:195e`, `0b05:1960` |
+| ASUS ROG Keris Wireless Aimpoint | `0b05:1a66`, `0b05:1a68` |
+| ASUS ROG Pugio II | `0b05:1906`, `0b05:1908` |
+| ASUS ROG Spatha X | `0b05:1977`, `0b05:1979` |
+| ASUS ROG Strix Impact II Wireless | `0b05:1947`, `0b05:1949` |
+| ASUS TUF Gaming M4 Wireless | `0b05:19f4` |
+| ASUS TUF Gaming Mini Miku Edition | `0b05:1c56`, `0b05:1c57` |
+| ASUS TX Gaming Mouse | `0b05:1a8d` |
+| ASUS TX Gaming Mouse Mini | `0b05:1af3`, `0b05:1af5` |
+| ATK A9 Air+ | `373b:1279` |
+| ATK A9 Max Ultra 2.0 | `373b:11fe` |
+| ATK A9 SE or VXE R1 SE | `373b:10c9` |
+| ATK A9 Ultimate | `373b:11b6`, `373b:11d9` |
+| ATK Dragonfly A9 NB Ultra | `373b:11f4` |
+| ATK Fire X 8K | `373b:101b` |
+| ATK X1 Pro | `373b:101a` |
+| ATK X1 Ultimate 2.0+ | `373b:1286` |
+| Attack Shark M5 Ultra | `373e:0050`, `373e:0051` |
+| Attack Shark R1 / X6 / X11 / X3 Max | `1d57:fa60` |
+| Attack Shark R11 Ultra | `3554:fb43`, `3554:fb44` |
+| Attack Shark R5 Ultra | `373e:0046`, `373e:0047` |
+| Attack Shark R6 | `373e:0021`, `373e:0022` |
+| Attack Shark R8 | `373e:003a`, `373e:003b` |
+| AULA SC580 | `088d:062e`, `089d:062f` |
+| AULA SC580SE | `248d:5b5e`, `248d:5b5f` |
+| AULA SC590 Pro | `b6a4:4000`, `b6a4:4001` |
+| AULA V9 Max+ | `320f:22b7` |
+| AULA V9 Max+ / X9 Ultra (8K receiver) | `320f:22a0` |
+| AULA V9 Pro+ / X9 | `320f:22ba` |
+| CHERRY XTRFY (1K receiver) | `046a:0330` |
+| Corsair Sabre V2 Pro MG | `1b1c:2b34` |
+| Corsair Sabre v2 Pro Ultralight | `1b1c:2b2a` |
+| Cougar Revenger Pro | `3554:f5dc`, `3554:f5de`, `3554:f5df` |
+| DAREU A950 PRO | `260d:1115` |
+| DAREU A950 Wing | `260d:1154`, `260d:1196` |
+| DAREU AE6 V2 | `260d:1261` |
+| DAREU CM610 MAX | `260d:1156` |
+| Dark Project ME5 Pro | `3554:f5b9`, `3554:f5bc`, `3554:fb2d` |
+| Dark Project Nexus | `3554:f53e` |
+| Endgame Gear OP1w 4K / XM2w 4K (v1 and v2) | `3367:1970` |
+| Endgame Gear XM2we / OP1we | `3367:1961` |
+| ENDORFY LIV Plus Wireless | `3299:00a7` |
+| ENDORFY LIV Wireless | `3738:00b0` |
+| Force One Phantom PRO | `3554:f5ca`, `3554:f5cc` |
+| G-Wolves 8K mouse | `33e4:3854` |
+| Glorious Model D Wireless | `258a:2023` |
+| Glorious Model D- Wireless | `258a:2025` |
+| Glorious Model O Wireless | `258a:2022` |
+| Glorious Model O- Wireless | `258a:2024` |
+| GravaStar Mercury X | `3554:f575` |
+| GravaStar Mercury X Pro | `3554:f54b` |
+| HATOR Pulsar 3 PRO | `379a:3904` |
+| HATOR Pulsar 3 Ultra | `379a:3901` |
+| HATOR Quasar 3 PRO | `379a:3328` |
+| HATOR Quasar 3 Ultima | `379a:3319` |
+| HATOR Quasar 3 Ultra | `379a:0cec` |
+| Hitscan Hyperlight | `3770:0100`, `3770:0200`, `3770:0300` |
+| HyperX Pulsefire Haste 2 Wireless | `03f0:0d97`, `03f0:0f98` |
+| Inphic In9 Pro | `1d57:fa65` |
+| IO Aurora / Dark Project Novus SE | `3554:fb08`, `3554:fb09` |
+| IO Aurora Pro | `3554:fb3f`, `3554:fb40` |
+| Keychron Link-KM wireless mouse | `3434:d026` |
+| Keychron M5 / Ultra-Link 8K receiver | `3434:d028`, `3434:d048` |
+| Kreo Anzu | `3554:fb5c` |
+| Kysona M600 | `3554:f57c`, `3554:f57d` |
+| LAMZU Atlantis / Thorn family | `3554:f50d`, `3554:f50f`, `3554:f510` |
+| LAMZU Maya X | `373e:001c`, `373e:001e` |
+| Logitech Bolt, Unifying and LIGHTSPEED receivers | `046d:c52b`, `046d:c532`, `046d:c539`, `046d:c53a`, `046d:c53d`, `046d:c53f`, `046d:c541`, `046d:c545`, `046d:c547`, `046d:c548`, `046d:c54d`, `046d:c54f` |
+| MCHOSE A5 Pro Max | `2023:f013`, `2023:f015`, `2023:f019` |
+| MCHOSE A7 V2 Pro | `3837:100a`, `3837:4018` |
+| MCHOSE A7 V2 Ultra | `3837:100b` |
+| MCHOSE G7 | `a8a5:2255` |
+| MCHOSE M7 / L7 | `5253:0031`, `5253:1020` |
+| Ninjutso Sora V3 | `093a:e010`, `093a:eb02` |
+| Ninjutso Ten / Ten Air | `093a:e020`, `093a:eb01` |
+| NZXT Lift Elite Wireless | `1e71:2101`, `1e71:2129` |
+| Pulsar CrazyLight family | `3710:3414`, `3710:3510`, `3710:5406` |
+| Pulsar X2 V2 family | `3554:f507`, `3554:f508`, `3554:f509` |
+| Pwnage Symm 3 | `3662:2012` |
+| Rapoo VT9 Pro | `24ae:185a` |
+| Razer Viper V3 Pro | `1532:00c0`, `1532:00c1` |
+| Red Square Kiro | `3554:fb5a` |
+| Redragon M916 Pro / M913 | `3554:f55d` |
+| Scyrox 8K mouse | `3554:f5f6`, `3554:f5f7` |
+| SteelSeries Aerox 3 Wireless | `1038:1838`, `1038:183a`, `1038:1878` |
+| SteelSeries Aerox 5 Wireless | `1038:1852`, `1038:1854`, `1038:185c`, `1038:185e`, `1038:1860`, `1038:1862` |
+| SteelSeries Aerox 9 Wireless | `1038:1858`, `1038:185a`, `1038:1874`, `1038:1876` |
+| SteelSeries Prime Mini Wireless | `1038:1848`, `1038:184a` |
+| SteelSeries Prime Wireless | `1038:1840`, `1038:1842` |
+| SteelSeries Rival 3 Wireless | `1038:1830` |
+| SteelSeries Rival 3 Wireless Gen 2 | `1038:1872` |
+| Teevolution Terra Pro | `3554:f520`, `3554:f523` |
+| VAXEE mouse | `3057:1001`, `3057:1002`, `3057:2001`, `3057:2002` |
+| VAXEE ZYGEN NP-01S V2 Wireless | `3057:1011` |
+| VGN / ATK Dragonfly F1 | `3554:f503` |
+| VGN Dragonfly 3 MasterGT | `391d:1a1a` |
+| VGN Dragonfly 3 Mini SE+ | `391d:1039` |
+| VGN Dragonfly 4K | `3554:f505`, `3554:f506` |
+| VGN Dragonfly F1 SE | `3554:fb50` |
+| VGN Dragonfly F1 V2 SE+ | `391d:1a32` |
+| VGN Dragonfly F2 MasterGT | `391d:102d` |
+| VGN Dragonfly F2 Turbo | `391d:1a30` |
+| VGN Dragonfly F2 Turbo+ | `391d:1a31` |
+| VGN Dragonfly Y2 V2 MasterGT | `391d:1a2f` |
+| VGN F2 Master | `3554:fb56` |
+| VGN UFO Pro | `3554:fb4a` |
+| VGN UFO Ultra | `3554:fb4b` |
+| VGN Y2 Master | `3554:fb52` |
+| VGN Y2 Pro Max | `3554:fb54` |
+| VXE MAD R | `373b:103f`, `373b:1040`, `373b:104d` |
+| VXE R1 Pro / Pro Max | `3554:f58a`, `3554:f58c` |
+| VXE R1 Pro Max | `373b:1273` |
+| VXE R1 SE+ | `3554:f58e`, `3554:f58f`, `373b:1085` |
+| WLmouse Beast X | `36a7:a887` |
+| WLmouse Beast X Max | `36a7:a880`, `36a7:a881` |
+| WLmouse Beast X Mini Pro | `36a7:a868` |
+| Zaopin Z2 4K | `3554:f526`, `3554:f527` |
 
 ## Install on Ubuntu
 
@@ -44,7 +175,7 @@ target/release/mouse-battery --udev-rules | sudo tee /etc/udev/rules.d/70-mouse-
 sudo udevadm control --reload-rules
 ```
 
-Unplug and reconnect the receiver or cable after installing the rule. The rule gives the active desktop user access to the listed USB interfaces. The Viper V3 Pro rule from earlier releases is still enough for that mouse.
+Regenerate the rule after an update if your mouse was added since you installed it. Then unplug and reconnect the receiver or cable. The rule gives the active desktop user access to the listed USB interfaces. The Viper V3 Pro rule from earlier releases is still enough for that mouse.
 
 ### Start the indicator
 
@@ -84,7 +215,7 @@ sudo udevadm control --reload-rules
 
 ## Protocol sources
 
-The USB readers follow the battery commands documented by [OpenRazer](https://github.com/openrazer/openrazer/blob/master/driver/razerchromacommon.c), [Solaar](https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/hidpp20.py), [Rivalcfg](https://github.com/flozz/rivalcfg/tree/master/rivalcfg/devices), [HaloBattery](https://github.com/HeyOkay/HaloBattery/blob/main/docs/protocols.md) and the [Attack Shark R5 Ultra Linux bridge](https://github.com/maxboeer/attackshark-battery-bridge). For the CompX and VAXEE device lists, see [BatteryHub](https://github.com/ferloom/Wireless-Device-Battery-Monitor) and [mousebatt](https://github.com/ryanlewis/mousebatt).
+The USB readers use battery commands documented by [OpenRazer](https://github.com/openrazer/openrazer/blob/master/driver/razerchromacommon.c), [Solaar](https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/hidpp20.py), [Rivalcfg](https://github.com/flozz/rivalcfg/tree/master/rivalcfg/devices), [HaloBattery](https://github.com/HeyOkay/HaloBattery/blob/main/docs/protocols.md) and [BatteryHub](https://github.com/ferloom/Wireless-Device-Battery-Monitor). See also the reports for [Dark Project ME5 Pro](https://github.com/Nuitfanee/ClickSync/issues/13) and [IO Aurora](https://github.com/HeyOkay/HaloBattery/issues/493), the [Attack Shark R5 Ultra bridge](https://github.com/maxboeer/attackshark-battery-bridge), [mousebatt](https://github.com/ryanlewis/mousebatt) for VAXEE, and [vole](https://github.com/johanneszab/vole) and [xm2we-linux](https://github.com/okms/xm2we-linux) for Endgame Gear.
 
 ## License
 

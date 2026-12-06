@@ -1,3 +1,5 @@
+mod catalog;
+mod extra;
 mod logitech;
 
 use std::{
@@ -25,6 +27,18 @@ enum Protocol {
     Rapoo,
     Vaxee,
     Logitech,
+    Aula580,
+    Aula580Se,
+    Aula590,
+    Aula8k(bool),
+    Asus(u8, bool),
+    HyperX,
+    Endgame4k,
+    EndgameWe,
+    Glorious,
+    Keychron,
+    Ninjutso(bool),
+    Nzxt,
 }
 
 impl Protocol {
@@ -41,13 +55,29 @@ impl Protocol {
             Self::Rapoo => device.interface_number() == 1 && matches!(usage, (0xff00, 2 | 0x0e)),
             Self::Vaxee => usage.0 == 0xff05,
             Self::Logitech => matches!(usage, (0xff00, 2) | (0xff43, 0x0302)),
+            Self::Aula580 => usage.0 == 0xff02,
+            Self::Aula580Se => usage == (0xff00, 1),
+            Self::Aula590 | Self::Ninjutso(_) => usage == (0xff01, 1),
+            Self::Aula8k(_) => device.interface_number() == 1 && usage == (0xff1c, 0x0092),
+            Self::Asus(report_id, _) => {
+                device.interface_number() == if report_id == 0 { 0 } else { 2 } && usage.0 >= 0xff00
+            }
+            Self::HyperX => device.interface_number() == 2 && usage == (0xff00, 1),
+            Self::Endgame4k => usage == (0xff01, 2),
+            Self::EndgameWe => device.interface_number() == 1 && usage == (0xff02, 2),
+            Self::Glorious => device.interface_number() == 2 && matches!(usage.0, 0xffa0 | 0xffff),
+            Self::Keychron => usage == (0xffc1, 1),
+            Self::Nzxt => usage == (0xffca, 1),
         }
     }
 
     fn interface(self) -> &'static str {
         match self {
-            Self::Realtek | Self::Logitech => r#"ATTRS{bInterfaceNumber}=="02""#,
-            Self::Rapoo => r#"ATTRS{bInterfaceNumber}=="01""#,
+            Self::Asus(0, _) => r#"ATTRS{bInterfaceNumber}=="00""#,
+            Self::Realtek | Self::Logitech | Self::Asus(_, _) | Self::HyperX | Self::Glorious => {
+                r#"ATTRS{bInterfaceNumber}=="02""#
+            }
+            Self::Rapoo | Self::Aula8k(_) | Self::EndgameWe => r#"ATTRS{bInterfaceNumber}=="01""#,
             _ => r#"ATTRS{bInterfaceSubClass}=="00""#,
         }
     }
@@ -75,156 +105,7 @@ const fn model(
 }
 
 use Protocol::*;
-
-const MODELS: &[Model] = &[
-    model(0x373b, &[0x11b6, 0x11d9], "ATK A9 Ultimate", Compx),
-    model(0x373b, &[0x11fe], "ATK A9 Max Ultra 2.0", Compx),
-    model(0x373b, &[0x10c9], "ATK A9 SE or VXE R1 SE", Compx),
-    model(0x373b, &[0x101a], "ATK X1 Pro", Compx),
-    model(0x373b, &[0x101b], "ATK Fire X 8K", Compx),
-    model(0x373b, &[0x1286], "ATK X1 Ultimate 2.0+", Compx),
-    model(0x3554, &[0xf58f, 0xf58e], "VXE R1 SE+", Compx),
-    model(0x373b, &[0x1085], "VXE R1 SE+", Compx),
-    model(0x3554, &[0xf58c, 0xf58a], "VXE R1 Pro / Pro Max", Compx),
-    model(0x373b, &[0x1273], "VXE R1 Pro Max", Compx),
-    model(0x3554, &[0xf506, 0xf505], "VGN Dragonfly 4K", Compx),
-    model(
-        0x3554,
-        &[0xf507, 0xf508, 0xf509],
-        "Pulsar X2 V2 family",
-        Compx,
-    ),
-    model(
-        0x3710,
-        &[0x3414, 0x3510, 0x5406],
-        "Pulsar CrazyLight family",
-        Compx,
-    ),
-    model(0x373e, &[0x001c, 0x001e], "LAMZU Maya X", Feature83),
-    model(
-        0x3554,
-        &[0xf50f, 0xf50d, 0xf510],
-        "LAMZU Atlantis / Thorn family",
-        Compx,
-    ),
-    model(0x3554, &[0xf57c, 0xf57d], "Kysona M600", Compx),
-    model(0x3554, &[0xf526, 0xf527], "Zaopin Z2 4K", Compx),
-    model(0x3554, &[0xf520, 0xf523], "Teevolution Terra Pro", Compx),
-    model(0x3554, &[0xf5f6, 0xf5f7], "Scyrox 8K mouse", Compx),
-    model(
-        0x3554,
-        &[0xf5de, 0xf5df, 0xf5dc],
-        "Cougar Revenger Pro",
-        Compx,
-    ),
-    model(0x3554, &[0xf54b], "GravaStar Mercury X Pro", Compx),
-    model(
-        0x3770,
-        &[0x0100, 0x0200, 0x0300],
-        "Hitscan Hyperlight",
-        Compx,
-    ),
-    model(0x33e4, &[0x3854], "G-Wolves 8K mouse", Compx),
-    model(0x1b1c, &[0x2b2a], "Corsair Sabre v2 Pro Ultralight", Compx),
-    model(
-        0x373e,
-        &[0x0046, 0x0047],
-        "Attack Shark R5 Ultra",
-        Feature83,
-    ),
-    model(0x373e, &[0x0021, 0x0022], "Attack Shark R6", Attack83),
-    model(0x373e, &[0x003a, 0x003b], "Attack Shark R8", Attack83),
-    model(0x373e, &[0x0051, 0x0050], "Attack Shark M5 Ultra", Attack83),
-    model(0x3554, &[0xfb43, 0xfb44], "Attack Shark R11 Ultra", Compx),
-    model(0x1d57, &[0xfa60], "Attack Shark mouse", Inphic),
-    model(0x1d57, &[0xfa65], "Inphic In9 Pro", Inphic),
-    model(
-        0x2023,
-        &[0xf019, 0xf013, 0xf015],
-        "MCHOSE A5 Pro Max",
-        Feature83,
-    ),
-    model(0x5253, &[0x0031, 0x1020], "MCHOSE M7 / L7", Realtek),
-    model(0x3837, &[0x4018, 0x100a], "MCHOSE A7 V2 Pro", Realtek),
-    model(0x3837, &[0x100b], "MCHOSE A7 V2 Ultra", Realtek),
-    model(0xa8a5, &[0x2255], "MCHOSE G7", MchoseG7),
-    model(
-        0x1038,
-        &[0x183a],
-        "SteelSeries Aerox 3 Wireless",
-        Aerox(0x92),
-    ),
-    model(
-        0x1038,
-        &[0x1838, 0x1878],
-        "SteelSeries Aerox 3 Wireless",
-        Aerox(0xd2),
-    ),
-    model(
-        0x1038,
-        &[0x1852, 0x185c, 0x1860],
-        "SteelSeries Aerox 5 Wireless",
-        Aerox(0xd2),
-    ),
-    model(
-        0x1038,
-        &[0x1854, 0x185e, 0x1862],
-        "SteelSeries Aerox 5 Wireless",
-        Aerox(0x92),
-    ),
-    model(
-        0x1038,
-        &[0x1858, 0x1874],
-        "SteelSeries Aerox 9 Wireless",
-        Aerox(0xd2),
-    ),
-    model(
-        0x1038,
-        &[0x185a, 0x1876],
-        "SteelSeries Aerox 9 Wireless",
-        Aerox(0x92),
-    ),
-    model(0x1038, &[0x1842], "SteelSeries Prime Wireless", Aerox(0x92)),
-    model(0x1038, &[0x1840], "SteelSeries Prime Wireless", Aerox(0xd2)),
-    model(
-        0x1038,
-        &[0x184a],
-        "SteelSeries Prime Mini Wireless",
-        Aerox(0x92),
-    ),
-    model(
-        0x1038,
-        &[0x1848],
-        "SteelSeries Prime Mini Wireless",
-        Aerox(0xd2),
-    ),
-    model(0x1038, &[0x1830], "SteelSeries Rival 3 Wireless", Rival),
-    model(
-        0x1038,
-        &[0x1872],
-        "SteelSeries Rival 3 Wireless Gen 2",
-        Rival,
-    ),
-    model(0x24ae, &[0x185a], "Rapoo VT9 Pro", Rapoo),
-    model(0x36a7, &[0xa887], "WLmouse Beast X", Feature83),
-    model(0x36a7, &[0xa868], "WLmouse Beast X Mini Pro", Feature83),
-    model(0x36a7, &[0xa881, 0xa880], "WLmouse Beast X Max", Feature83),
-    model(
-        0x3057,
-        &[0x1001, 0x1002, 0x2001, 0x2002],
-        "VAXEE mouse",
-        Vaxee,
-    ),
-    model(
-        0x046d,
-        &[
-            0xc548, 0xc52b, 0xc532, 0xc539, 0xc53a, 0xc53d, 0xc53f, 0xc541, 0xc545, 0xc547, 0xc54d,
-            0xc54f,
-        ],
-        "Logitech mouse",
-        Logitech,
-    ),
-];
+use catalog::MODELS;
 
 pub(super) fn read(api: &HidApi) -> Option<Result<Reading>> {
     let mut last_error = None;
@@ -238,7 +119,7 @@ pub(super) fn read(api: &HidApi) -> Option<Result<Reading>> {
                 let result = info
                     .open_device(api)
                     .map_err(Into::into)
-                    .and_then(|device| read_model(&device, spec, product));
+                    .and_then(|device| read_model(&device, spec, info));
                 match result {
                     Ok(reading) => return Some(Ok(reading)),
                     Err(error) => last_error = Some(error),
@@ -265,18 +146,24 @@ pub(super) fn udev_rules() {
     }
 }
 
-pub(super) fn list_usb() {
-    for spec in MODELS {
-        for product in spec.products {
-            println!("{:04x}:{product:04x}\t{}", spec.vendor, spec.name);
-        }
-    }
+pub(super) fn usb_devices() -> impl Iterator<Item = (u16, u16, &'static str)> {
+    MODELS.iter().flat_map(|spec| {
+        spec.products
+            .iter()
+            .map(|&product| (spec.vendor, product, spec.name))
+    })
 }
 
-fn read_model(device: &HidDevice, spec: &Model, product: u16) -> Result<Reading> {
-    let mut name = spec.name.into();
+fn read_model(device: &HidDevice, spec: &Model, info: &DeviceInfo) -> Result<Reading> {
+    let product = info.product_id();
+    let mut name = product_name(spec, info.product_string().unwrap_or_default()).into();
     let result = match spec.protocol {
         Compx => {
+            if (spec.vendor, product) == (0x3554, 0xfb40)
+                && !extra::check_reports(device, 8, 128, 128, 0)?
+            {
+                return Err("The USB interface does not expose the mouse battery report".into());
+            }
             let mut request = [0; 17];
             request[..2].copy_from_slice(&[8, 4]);
             request[16] = 0x49;
@@ -317,12 +204,31 @@ fn read_model(device: &HidDevice, spec: &Model, product: u16) -> Result<Reading>
             });
         }
         Rapoo => input(device, Duration::from_millis(2500), parse_rapoo)?,
+        Aula580 if extra::check_reports(device, 0, 256, 256, 0)? => extra::aula_580(device)?,
+        Aula580Se if extra::check_reports(device, 0x0c, 0, 0, 256)? => extra::aula_580_se(device)?,
+        Aula590 if extra::check_reports(device, 6, 0, 0, 320)? => extra::aula_590(device)?,
+        Aula580 | Aula580Se | Aula590 => None,
+        Aula8k(session)
+            if info
+                .product_string()
+                .is_some_and(|name| name.to_ascii_lowercase().starts_with("aula"))
+                && extra::check_reports(device, 4, 504, 504, 0)? =>
+        {
+            extra::aula_8k(device, session)?
+        }
+        Aula8k(_) => None,
+        Asus(report_id, steps) => extra::asus(device, report_id, steps)?,
+        HyperX => extra::hyperx(device)?,
+        Endgame4k => extra::endgame_4k(device)?,
+        EndgameWe => extra::endgame_we(device)?,
+        Glorious => extra::glorious(device)?,
+        Keychron => extra::keychron(device)?,
+        Ninjutso(online) => extra::ninjutso(device, online)?,
+        Nzxt => extra::nzxt(device)?,
         Vaxee => read_vaxee(device)?,
         Logitech => {
             let (model_name, reading) = logitech::read(device)?.ok_or(NO_REPLY)?;
-            if let Some(model_name) = model_name {
-                name = model_name;
-            }
+            name = model_name.unwrap_or_else(|| "Logitech mouse".into());
             Some(reading)
         }
     };
@@ -332,6 +238,19 @@ fn read_model(device: &HidDevice, spec: &Model, product: u16) -> Result<Reading>
         percent,
         charging,
     })
+}
+
+fn product_name(spec: &Model, product: &str) -> &'static str {
+    if spec.vendor == 0x3554 && spec.products.first() == Some(&0xfb09) {
+        let product = product.to_ascii_lowercase();
+        if product.contains("novus se") {
+            return "Dark Project Novus SE";
+        }
+        if product.contains("io aurora") {
+            return "IO Aurora";
+        }
+    }
+    spec.name
 }
 
 fn output<T>(
@@ -367,7 +286,10 @@ fn input<T>(
 
 fn parse_compx(data: &[u8]) -> Option<Charge> {
     let frame = data.get(..17)?;
-    if !frame.starts_with(&[8, 4]) || frame.iter().copied().fold(0u8, u8::wrapping_add) != 0x55 {
+    if !frame.starts_with(&[8, 4])
+        || frame[2..16].iter().all(|byte| *byte == 0)
+        || frame.iter().copied().fold(0u8, u8::wrapping_add) != 0x55
+    {
         return None;
     }
     (frame[6] <= 100).then_some((
@@ -533,6 +455,11 @@ mod tests {
 
     #[test]
     fn validates_compx_checksum_and_decodes_reported_charge() {
+        let mut echoed = [0; 17];
+        echoed[..2].copy_from_slice(&[8, 4]);
+        echoed[16] = 0x49;
+        assert_eq!(parse_compx(&echoed), None);
+
         let mut response = [
             8, 4, 0, 0, 0, 2, 0x23, 0, 0x0e, 0x94, 0, 0, 0, 0, 0, 0, 0x82,
         ];

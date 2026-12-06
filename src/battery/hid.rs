@@ -47,10 +47,16 @@ pub(super) fn udev_rules() {
 }
 
 pub(super) fn list_usb() {
-    for product in [VIPER_V3_PRO_CABLE, VIPER_V3_PRO_RECEIVER] {
-        println!("{RAZER:04x}:{product:04x}\tRazer Viper V3 Pro");
+    for (vendor, product, name) in usb_devices() {
+        println!("{vendor:04x}:{product:04x}\t{name}");
     }
-    vendors::list_usb();
+}
+
+fn usb_devices() -> impl Iterator<Item = (u16, u16, &'static str)> {
+    [VIPER_V3_PRO_CABLE, VIPER_V3_PRO_RECEIVER]
+        .into_iter()
+        .map(|product| (RAZER, product, "Razer Viper V3 Pro"))
+        .chain(vendors::usb_devices())
 }
 
 fn read_device(device: HidDevice) -> Result<Reading> {
@@ -115,6 +121,35 @@ fn percent(raw: u8) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn readme_lists_each_usb_device_once() {
+        let readme = include_str!("../../README.md");
+        let (_, section) = readme.split_once("### Direct USB models\n").unwrap();
+        let (table, _) = section.split_once("\n## ").unwrap();
+        let mut documented = Vec::new();
+        for line in table.lines() {
+            let Some((name, ids)) = line
+                .strip_prefix("| ")
+                .and_then(|row| row.strip_suffix(" |"))
+                .and_then(|row| row.split_once(" | "))
+                .filter(|(_, ids)| ids.starts_with('`'))
+            else {
+                continue;
+            };
+            for id in ids.split(", ") {
+                documented.push((id.trim_matches('`').to_owned(), name));
+            }
+        }
+
+        let mut supported: Vec<_> = usb_devices()
+            .map(|(vendor, product, name)| (format!("{vendor:04x}:{product:04x}"), name))
+            .collect();
+        documented.sort_unstable();
+        supported.sort_unstable();
+        assert!(supported.windows(2).all(|pair| pair[0].0 != pair[1].0));
+        assert_eq!(documented, supported);
+    }
 
     #[test]
     fn encodes_unnumbered_feature_reports() {
