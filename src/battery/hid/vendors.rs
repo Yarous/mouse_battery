@@ -9,7 +9,10 @@ use std::{
 
 use hidapi::{BusType, DeviceInfo, HidApi, HidDevice};
 
-use super::super::{Reading, Result};
+use super::{
+    super::{Reading, Result},
+    append_rule,
+};
 
 const NO_REPLY: &str = "No battery response from the receiver";
 type Charge = (u8, Option<bool>);
@@ -130,19 +133,9 @@ pub(super) fn read(api: &HidApi) -> Option<Result<Reading>> {
     last_error.map(Err)
 }
 
-pub(super) fn udev_rules() {
+pub(super) fn append_rules(rules: &mut String) {
     for spec in MODELS {
-        let products = spec
-            .products
-            .iter()
-            .map(|id| format!("{id:04x}"))
-            .collect::<Vec<_>>()
-            .join("|");
-        let vendor = spec.vendor;
-        let interface = spec.protocol.interface();
-        println!(
-            r#"SUBSYSTEM=="hidraw", ENV{{ID_VENDOR_ID}}=="{vendor:04x}", ENV{{ID_MODEL_ID}}=="{products}", {interface}, TAG+="uaccess""#
-        );
+        append_rule(rules, spec.vendor, spec.products, spec.protocol.interface());
     }
 }
 

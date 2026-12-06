@@ -31,7 +31,7 @@ pub fn read() -> Result<Reading> {
 }
 
 pub fn udev_rules() {
-    hid::udev_rules();
+    print!("{}", hid::udev_rules());
 }
 
 pub fn list_usb() {

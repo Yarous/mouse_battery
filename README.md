@@ -196,17 +196,16 @@ sudo apt install build-essential pkg-config libgtk-3-dev libayatana-appindicator
 cargo build --release --locked
 ```
 
-### Enable direct USB reads
+### USB permissions
 
-This step is optional if the mouse already reports its percentage through UPower, BlueZ or OpenRazer. Run `lsusb` and compare the receiver or cable ID with the first column of the USB list.
+Install the udev rules if Mouse Battery needs to read the receiver or cable directly. You can skip this step if UPower, BlueZ or OpenRazer already reports the charge. To check direct USB support, compare the receiver or cable ID from `lsusb` with the first column from `target/release/mouse-battery --list-usb`.
 
 ```sh
-target/release/mouse-battery --list-usb
-target/release/mouse-battery --udev-rules | sudo tee /etc/udev/rules.d/70-mouse-battery.rules >/dev/null
+sudo install -m 644 70-mouse-battery.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules
 ```
 
-Regenerate the rule after an update if your mouse was added since you installed it. Then unplug and reconnect the receiver or cable. The rule gives the active desktop user access to the listed USB interfaces. The Viper V3 Pro rule from earlier releases is still enough for that mouse.
+Unplug and reconnect the receiver or cable after reloading. The rules give the active desktop user access to the listed USB interfaces. Reinstall the file if an update adds your USB ID. If you installed `70-razer-viper-battery.rules` before, you can remove it from `/etc/udev/rules.d/` when you install the new file.
 
 ### Start the indicator
 

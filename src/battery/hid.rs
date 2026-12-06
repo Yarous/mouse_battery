@@ -1,29 +1,29 @@
 mod vendors;
 
-use std::{io, thread, time::Duration};
+use std::{fmt::Write, io, thread, time::Duration};
 
 use hidapi::{HidApi, HidDevice};
 
 use super::{Reading, Result};
 
 const RAZER: u16 = 0x1532;
-const VIPER_V3_PRO_CABLE: u16 = 0x00c0;
-const VIPER_V3_PRO_RECEIVER: u16 = 0x00c1;
 const REPORT_SIZE: usize = 91;
 const TRANSACTION: u8 = 0x1f;
 const GET_BATTERY: u8 = 0x80;
 const GET_CHARGING: u8 = 0x84;
+const VIPER_V3_PRO_PRODUCTS: [u16; 2] = [0x00c0, 0x00c1];
+const VIPER_V3_PRO_INTERFACE: u8 = 0;
 
 pub(super) fn read() -> Result<Reading> {
     let api = HidApi::new()?;
     let mut last_error = None;
 
     // Prefer the cable when the receiver is still plugged in.
-    for product in [VIPER_V3_PRO_CABLE, VIPER_V3_PRO_RECEIVER] {
+    for product in VIPER_V3_PRO_PRODUCTS {
         for device in api.device_list().filter(|device| {
             device.vendor_id() == RAZER
                 && device.product_id() == product
-                && device.interface_number() == 0
+                && device.interface_number() == i32::from(VIPER_V3_PRO_INTERFACE)
         }) {
             match device
                 .open_device(&api)
@@ -41,9 +41,29 @@ pub(super) fn read() -> Result<Reading> {
     })
 }
 
-pub(super) fn udev_rules() {
-    print!("{}", include_str!("../../70-razer-viper-battery.rules"));
-    vendors::udev_rules();
+pub(super) fn udev_rules() -> String {
+    let mut rules = String::from("# Mouse Battery USB access for the active desktop user.\n");
+    append_rule(
+        &mut rules,
+        RAZER,
+        &VIPER_V3_PRO_PRODUCTS,
+        &format!(r#"ATTRS{{bInterfaceNumber}}=="{VIPER_V3_PRO_INTERFACE:02x}""#),
+    );
+    vendors::append_rules(&mut rules);
+    rules
+}
+
+fn append_rule(rules: &mut String, vendor: u16, products: &[u16], interface: &str) {
+    let products = products
+        .iter()
+        .map(|id| format!("{id:04x}"))
+        .collect::<Vec<_>>()
+        .join("|");
+    writeln!(
+        rules,
+        r#"SUBSYSTEM=="hidraw", ENV{{ID_VENDOR_ID}}=="{vendor:04x}", ENV{{ID_MODEL_ID}}=="{products}", {interface}, TAG+="uaccess""#
+    )
+    .unwrap();
 }
 
 pub(super) fn list_usb() {
@@ -53,7 +73,7 @@ pub(super) fn list_usb() {
 }
 
 fn usb_devices() -> impl Iterator<Item = (u16, u16, &'static str)> {
-    [VIPER_V3_PRO_CABLE, VIPER_V3_PRO_RECEIVER]
+    VIPER_V3_PRO_PRODUCTS
         .into_iter()
         .map(|product| (RAZER, product, "Razer Viper V3 Pro"))
         .chain(vendors::usb_devices())
@@ -123,6 +143,11 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
+
+    #[test]
+    fn shipped_udev_rules_match_usb_catalog() {
+        assert_eq!(include_str!("../../70-mouse-battery.rules"), udev_rules());
+    }
 
     #[test]
     fn readme_covers_supported_usb_ids_with_unique_model_rows() {
