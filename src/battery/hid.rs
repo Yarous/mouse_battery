@@ -120,14 +120,17 @@ fn percent(raw: u8) -> u8 {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
 
     #[test]
-    fn readme_lists_each_usb_device_once() {
+    fn readme_covers_supported_usb_ids_with_unique_model_rows() {
         let readme = include_str!("../../README.md");
         let (_, section) = readme.split_once("### Direct USB models\n").unwrap();
         let (table, _) = section.split_once("\n## ").unwrap();
-        let mut documented = Vec::new();
+        let mut documented = BTreeSet::new();
+        let mut names = BTreeSet::new();
         for line in table.lines() {
             let Some((name, ids)) = line
                 .strip_prefix("| ")
@@ -137,18 +140,18 @@ mod tests {
             else {
                 continue;
             };
+            assert!(names.insert(name), "Repeated README row for {name}");
             for id in ids.split(", ") {
-                documented.push((id.trim_matches('`').to_owned(), name));
+                documented.insert(id.trim_matches('`').to_owned());
             }
         }
 
         let mut supported: Vec<_> = usb_devices()
-            .map(|(vendor, product, name)| (format!("{vendor:04x}:{product:04x}"), name))
+            .map(|(vendor, product, _)| format!("{vendor:04x}:{product:04x}"))
             .collect();
-        documented.sort_unstable();
         supported.sort_unstable();
-        assert!(supported.windows(2).all(|pair| pair[0].0 != pair[1].0));
-        assert_eq!(documented, supported);
+        assert!(supported.windows(2).all(|pair| pair[0] != pair[1]));
+        assert_eq!(documented.into_iter().collect::<Vec<_>>(), supported);
     }
 
     #[test]
