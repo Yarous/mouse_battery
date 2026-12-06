@@ -1,0 +1,2 @@
+# Razer Viper V3 Pro, USB cable or receiver, control interface 0.
+SUBSYSTEM=="hidraw", ENV{ID_VENDOR_ID}=="1532", ENV{ID_MODEL_ID}=="00c0|00c1", ATTRS{bInterfaceNumber}=="00", TAG+="uaccess"

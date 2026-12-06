@@ -1,0 +1,11 @@
+[package]
+name = "razer-battery"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Razer mouse battery indicator for GNOME"
+
+[dependencies]
+gtk = "0.18"
+hidapi = { version = "2.6.7", default-features = false, features = ["linux-native-basic-udev"] }
+libappindicator = { version = "0.9", default-features = false }
