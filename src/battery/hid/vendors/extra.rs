@@ -7,7 +7,7 @@ use std::{
 
 use hidapi::{HidDevice, MAX_REPORT_DESCRIPTOR_SIZE};
 
-use super::{Charge, Result, charge, input, output};
+use super::{Charge, Result, charge, input, output, output_with_timeout};
 
 pub(super) fn aula_580(device: &HidDevice) -> Result<Option<Charge>> {
     let mut request = [0; 33];
@@ -116,6 +116,239 @@ pub(super) fn asus(device: &HidDevice, report_id: u8, steps: bool) -> Result<Opt
         let frame = data.strip_prefix(&[report_id]).unwrap_or(data);
         parse_asus(frame, steps)
     })
+}
+
+pub(super) fn gwolves_legacy(device: &HidDevice, cable: bool) -> Result<Option<Charge>> {
+    let mut request = [0; 65];
+    request[2..5].copy_from_slice(&[2, 0x8f, u8::from(!cable)]);
+    feature(device, &request, 50, |data| {
+        let frame = data.strip_prefix(&[0]).unwrap_or(data);
+        let payload = frame.strip_prefix(&[0xa1, 2, 0x8f])?;
+        charge(*payload.get(2)?, u8::from(*payload.get(1)? != 0))
+    })
+}
+
+pub(super) fn msi(device: &HidDevice, pro: bool) -> Result<Option<Charge>> {
+    let mut request = [0; 65];
+    if pro {
+        request[..8].copy_from_slice(&[0, 0x0d, 0xb0, 1, 0, 0, 0, 5]);
+    } else {
+        request[1..3].copy_from_slice(&[0x0f, 0x20]);
+    }
+    output(device, &request, |data| parse_msi(data, pro))
+}
+
+fn parse_msi(data: &[u8], pro: bool) -> Option<Charge> {
+    if pro {
+        let frame = match data.len() {
+            64 => data,
+            65 => data.strip_prefix(&[0])?,
+            _ => return None,
+        };
+        let percent = frame[8];
+        if frame[6] != 5 || !(1..=100).contains(&percent) {
+            return None;
+        }
+        match frame[9] {
+            1 => Some((percent, Some(percent < 100))),
+            2 => Some((percent, Some(false))),
+            _ => None,
+        }
+    } else {
+        let frame = data.strip_prefix(&[0]).unwrap_or(data);
+        let state = *frame.get(14)?;
+        frame.starts_with(&[0x0f, 0x20]).then_some(())?;
+        charge(state & 0x7f, state >> 7)
+    }
+}
+
+pub(super) fn cooler_master(
+    device: &HidDevice,
+    product: u16,
+) -> Result<Option<(&'static str, Charge)>> {
+    output(device, &[0, 0x46, 0x81, 0], |data| {
+        let frame = data.strip_prefix(&[0]).unwrap_or(data);
+        let frame = frame.get(..13)?;
+        if !frame.starts_with(&[0x47, 0x81]) || frame[12] != u8::from(product == 0x01b7) {
+            return None;
+        }
+        let name = match (product, frame[2]) {
+            (0x0169, _) | (0x01b7, 0x50) => "Cooler Master MM712",
+            (0x0167, _) | (0x01b7, 0x70) => "Cooler Master MM731",
+            _ => return None,
+        };
+        let percent = frame[10];
+        (percent != 0).then_some(())?;
+        (percent <= 100).then_some((name, (percent, Some(frame[11] != 0))))
+    })
+}
+
+pub(super) fn darmoshark(device: &HidDevice, wireless: bool) -> Result<Option<Charge>> {
+    let mut request = [0; 65];
+    request[1] = if wireless { 0x41 } else { 1 };
+    request[3..5].copy_from_slice(&[0x81, 1]);
+    request[64] = 0xa1u8.wrapping_sub(checksum(&request[1..64]));
+    output(device, &request, parse_darmoshark)
+}
+
+fn parse_darmoshark(data: &[u8]) -> Option<Charge> {
+    let frame = data.strip_prefix(&[0]).unwrap_or(data).get(..12)?;
+    if frame[0] & 0x3f != 1 || frame[3] != 1 {
+        return None;
+    }
+    let percent = if frame[6..8] == [0x15, 0x19] {
+        frame[11]
+    } else {
+        frame[6]
+    };
+    (percent <= 100).then_some((percent, None))
+}
+
+pub(super) fn ninja_force(device: &HidDevice, product: u16) -> Result<Option<Charge>> {
+    let mut request = [0; 32];
+    request[..5].copy_from_slice(&[5, 0x15, 0, 0, 1]);
+    let cable = matches!(product, 0xae11 | 0xac11..=0xac13);
+    let sprime = !matches!(product, 0xae1c | 0xae11);
+    feature(device, &request, 30, |data| {
+        if data == request {
+            return None;
+        }
+        let data = data.get(..13)?;
+        if data[..2] != [5, 0x15] || (!cable && data[12] == 0) || data[9] > 100 {
+            return None;
+        }
+        if sprime && data[11] != 0 {
+            return Some((100, Some(false)));
+        }
+        let percent = if data[9] == 0 { 100 } else { data[9] };
+        Some((percent, Some(data[10] != 0)))
+    })
+}
+
+pub(super) fn zowie_cw(device: &HidDevice) -> Result<Option<Charge>> {
+    if !check_reports(device, 0, 512, 512, 0)? {
+        return Ok(None);
+    }
+    let mut request = [0; 65];
+    request[1..3].copy_from_slice(&[0xa5, 3]);
+    output(device, &request, |data| match data {
+        [low, high, percent @ 0..=100, ..]
+            if data.len() == 64 && (3000..=4500).contains(&u16::from_le_bytes([*low, *high])) =>
+        {
+            Some((*percent, None))
+        }
+        _ => None,
+    })
+}
+
+pub(super) fn corsair_bragi(device: &HidDevice, product: u16) -> Result<Option<Charge>> {
+    let cable = product == 0x1bb5;
+    let query = |property| {
+        let mut request = [0; 65];
+        request[1..4].copy_from_slice(&[if cable { 8 } else { 9 }, 2, property]);
+        output_with_timeout(device, &request, Duration::from_secs(5), |data| {
+            let frame = data.strip_prefix(&[0]).unwrap_or(data);
+            let reply = if cable {
+                frame.strip_prefix(&[2, 0])?
+            } else {
+                frame.strip_prefix(&[1, 2, 0])?
+            };
+            let value = u16::from_le_bytes([*reply.first()?, *reply.get(1)?]);
+            match property {
+                0x0f if (1..=1000).contains(&value) => Some(value),
+                0x10 if value <= 3 => Some(value),
+                _ => None,
+            }
+        })
+    };
+    let Some(level) = query(0x0f)? else {
+        return Ok(None);
+    };
+    // Bragi replies echo the command but omit the property number.
+    if query(0x0f)? != Some(level) {
+        return Ok(None);
+    }
+    let charging = if matches!(product, 0x1ba6 | 0x1bb5) {
+        query(0x10).ok().flatten().map(|state| state == 1)
+    } else {
+        None
+    };
+    Ok(Some(((level / 10) as u8, charging)))
+}
+
+pub(super) fn corsair_slipstream_v2(device: &HidDevice, cable: bool) -> Result<Option<Charge>> {
+    let endpoint = u8::from(!cable);
+    let query = |property| {
+        let mut request = [0; 513];
+        request[1..6].copy_from_slice(&[endpoint, 1, 1, 2, property]);
+        let size = if cable { 65 } else { 513 };
+        output_with_timeout(
+            device,
+            &request[..size],
+            Duration::from_millis(600),
+            |data| slipstream_value(data, endpoint, property),
+        )
+    };
+    let Some(level) = query(0x0f)? else {
+        return Ok(None);
+    };
+    let charging = query(0x10).ok().flatten().map(|state| state == 1);
+    Ok(Some(((level / 10) as u8, charging)))
+}
+
+fn slipstream_value(data: &[u8], endpoint: u8, property: u8) -> Option<u16> {
+    let frame = [Some(data), data.strip_prefix(&[0])]
+        .into_iter()
+        .flatten()
+        .find(|frame| frame.first() == Some(&endpoint) && frame.get(3..5) == Some(&[2, 0]))?;
+    match property {
+        0x0f => {
+            let level = u16::from_le_bytes([*frame.get(5)?, *frame.get(6)?]);
+            (10..=1000).contains(&level).then_some(level)
+        }
+        0x10 => frame
+            .get(5)
+            .copied()
+            .filter(|state| (1..=3).contains(state))
+            .map(u16::from),
+        _ => None,
+    }
+}
+
+pub(super) fn royal_kludge(device: &HidDevice) -> Result<Option<Charge>> {
+    if !check_reports(device, 0, 512, 512, 0)? {
+        return Ok(None);
+    }
+    let mut request = [0; 65];
+    request[1..5].copy_from_slice(&[1, 1, 2, 1]);
+    output(device, &request, |data| {
+        let frame = data.strip_prefix(&[0]).unwrap_or(data).get(..11)?;
+        if frame[0] & 0x1f != 1 || frame[1] & 0x0f != 1 || frame[2] != 2 || frame[3] & 0x10 == 0 {
+            return None;
+        }
+        let percent = u16::from_le_bytes([frame[6], frame[7]]);
+        (percent <= 100).then_some((percent as u8, Some(frame[10] != 0 && percent < 100)))
+    })
+}
+
+pub(super) fn ajazz_159(device: &HidDevice) -> Result<Option<Charge>> {
+    for size in [33, 65, 67] {
+        let mut poll = [0; 67];
+        poll[1] = 0xf7;
+        if !check_reports(device, 0, 0, 0, ((size - 1) * 8) as u32)?
+            || device.send_feature_report(&poll[..size]).is_err()
+        {
+            continue;
+        }
+        thread::sleep(Duration::from_millis(60));
+        let mut frame = [0; 67];
+        frame[0] = 5;
+        let length = device.get_feature_report(&mut frame)?;
+        if let [5, 0, 0, percent @ 1..=100, ..] = frame[..length] {
+            return Ok(Some((percent, None)));
+        }
+    }
+    Ok(None)
 }
 
 fn parse_asus(data: &[u8], steps: bool) -> Option<Charge> {
@@ -324,6 +557,51 @@ fn report_bits(mut items: &[u8], id: u32) -> Option<[u32; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checks_slipstream_endpoint_and_rejects_unsolicited_frames() {
+        let receiver = [1, 0, 1, 2, 0, 0xac, 3];
+        let cable = [0, 0, 0, 1, 2, 0, 0xca, 3];
+        assert_eq!(slipstream_value(&receiver, 1, 0x0f), Some(940));
+        assert_eq!(slipstream_value(&receiver, 0, 0x0f), None);
+        assert_eq!(slipstream_value(&cable, 0, 0x0f), Some(970));
+        assert_eq!(slipstream_value(&[0, 0, 4, 0x0d, 0, 0], 0, 0x10), None);
+        assert_eq!(slipstream_value(&[1, 0, 1, 2, 0, 2, 0], 1, 0x0f), None);
+        assert_eq!(slipstream_value(&[1, 0, 1, 2, 0, 2, 0], 1, 0x10), Some(2));
+    }
+
+    #[test]
+    fn reads_msi_battery_frames_with_and_without_report_ids() {
+        let mut pro = [0; 65];
+        pro[7] = 5;
+        pro[9..11].copy_from_slice(&[81, 1]);
+        assert_eq!(parse_msi(&pro, true), Some((81, Some(true))));
+        assert_eq!(parse_msi(&pro[1..], true), Some((81, Some(true))));
+        pro[9] = 100;
+        assert_eq!(parse_msi(&pro, true), Some((100, Some(false))));
+        pro[9] = 0;
+        assert_eq!(parse_msi(&pro, true), None);
+
+        let mut gm31 = [0; 64];
+        gm31[..2].copy_from_slice(&[0x0f, 0x20]);
+        gm31[14] = 0x80 | 47;
+        assert_eq!(parse_msi(&gm31, false), Some((47, Some(true))));
+        gm31[1] = 0x21;
+        assert_eq!(parse_msi(&gm31, false), None);
+    }
+
+    #[test]
+    fn reads_both_darmoshark_power_layouts() {
+        let mut reply = [0; 64];
+        reply[..4].copy_from_slice(&[0x41, 0, 0x81, 1]);
+        reply[6] = 63;
+        assert_eq!(parse_darmoshark(&reply,), Some((63, None)));
+        reply[6..8].copy_from_slice(&[0x15, 0x19]);
+        reply[11] = 70;
+        assert_eq!(parse_darmoshark(&reply), Some((70, None)));
+        reply[11] = 254;
+        assert_eq!(parse_darmoshark(&reply), None);
+    }
 
     #[test]
     fn matches_the_mouse_report_size_on_a_shared_usb_id() {

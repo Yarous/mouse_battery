@@ -8,45 +8,148 @@ const NAME: u16 = 0x0005;
 const UNIFIED_BATTERY: u16 = 0x1004;
 const BATTERY_STATUS: u16 = 0x1000;
 
-pub(super) fn read(device: &HidDevice) -> Result<Option<(Option<String>, Charge)>> {
-    let mut link = Link {
-        device,
-        software_id: 0x0c,
-    };
+const BATTERY_VOLTAGE: u16 = 0x1001;
 
-    for slot in (1..=6).chain([0xff]) {
-        let Some(name_feature) = link.feature(slot, NAME)? else {
-            continue;
-        };
-        let kind = link
-            .request(slot, name_feature, 2, &[])?
-            .and_then(|data| data.first().copied());
-        if !matches!(kind, Some(3..=5)) {
-            continue;
-        }
+#[derive(Clone, Copy)]
+pub(super) enum Connection {
+    Receiver,
+    Nano,
+    Cable,
+    LegacyCable,
+}
 
-        for (id, command) in [(UNIFIED_BATTERY, 1), (BATTERY_STATUS, 0)] {
-            let Some(feature) = link.feature(slot, id)? else {
-                continue;
-            };
-            let data = link.request(slot, feature, command, &[])?;
-            if let Some(reading) = data.as_deref().and_then(parse_battery) {
-                return Ok(Some((
-                    link.name(slot, name_feature).ok().flatten(),
-                    reading,
-                )));
-            }
+impl Connection {
+    pub(super) fn interface(self) -> u8 {
+        match self {
+            Self::Receiver | Self::Cable => 2,
+            Self::Nano | Self::LegacyCable => 1,
         }
     }
-    Ok(None)
+}
+
+pub(super) fn report_id(product: u16, usage: (u16, u16)) -> Option<u8> {
+    match usage {
+        (0xff00, 1) => Some(0x10),
+        (0xff00, 2) => Some(0x11),
+        (0xff43, 0x0301) if matches!(product, 0xc54f | 0xc0a9) => Some(0x10),
+        (0xff43, 0x0302) if matches!(product, 0xc54f | 0xc0a9) => Some(0x11),
+        _ => None,
+    }
+}
+
+type MouseBattery = (Option<String>, Charge);
+
+pub(super) fn read(
+    device: &HidDevice,
+    product: u16,
+    connection: Connection,
+    report_id: u8,
+) -> Result<Option<MouseBattery>> {
+    let mut link = Link {
+        device,
+        report_id,
+        software_id: 0x0c,
+    };
+    match connection {
+        Connection::Cable => link.read_features(0xff, true),
+        Connection::LegacyCable => Ok(link.read_registers(0xff)?.map(|charge| (None, charge))),
+        Connection::Receiver | Connection::Nano => {
+            let slots = match product {
+                0xc534 => 2,
+                _ if matches!(connection, Connection::Nano) => 1,
+                _ => 6,
+            };
+            for slot in 1..=slots {
+                if let Some(reading) = link.read_features(slot, false)? {
+                    return Ok(Some(reading));
+                }
+                if let Some(reading) = link.read_legacy_mouse(slot, product)? {
+                    return Ok(Some(reading));
+                }
+            }
+            link.read_features(0xff, false)
+        }
+    }
 }
 
 struct Link<'a> {
     device: &'a HidDevice,
+    report_id: u8,
     software_id: u8,
 }
 
 impl Link<'_> {
+    fn read_features(&mut self, slot: u8, known_mouse: bool) -> Result<Option<MouseBattery>> {
+        let name_feature = self.feature(slot, NAME)?;
+        if !known_mouse {
+            let Some(feature) = name_feature else {
+                return Ok(None);
+            };
+            let kind = self.request(slot, feature, 2, &[])?;
+            if !matches!(kind.as_deref(), Some([3..=5, ..])) {
+                return Ok(None);
+            }
+        }
+
+        for (id, command) in [
+            (UNIFIED_BATTERY, 1),
+            (BATTERY_STATUS, 0),
+            (BATTERY_VOLTAGE, 0),
+        ] {
+            let Some(feature) = self.feature(slot, id)? else {
+                continue;
+            };
+            let data = self.request(slot, feature, command, &[])?;
+            let reading = data.as_deref().and_then(if id == BATTERY_VOLTAGE {
+                parse_voltage
+            } else {
+                parse_battery
+            });
+            if let Some(reading) = reading {
+                let name = name_feature.and_then(|feature| self.name(slot, feature).ok().flatten());
+                return Ok(Some((name, reading)));
+            }
+        }
+        Ok(None)
+    }
+
+    fn read_legacy_mouse(&mut self, slot: u8, product: u16) -> Result<Option<MouseBattery>> {
+        let paired = self.exchange(0xff, 0x83, 0xb5, &[0x20 + slot - 1])?;
+        let is_mouse = paired
+            .as_ref()
+            .and_then(|data| data.get(7))
+            .is_some_and(|kind| matches!(kind & 0x0f, 2 | 8));
+        let mx_revolution = product == 0xc525 && slot == 1;
+        if !is_mouse && !mx_revolution {
+            return Ok(None);
+        }
+        let Some(reading) = self.read_registers(slot)? else {
+            return Ok(None);
+        };
+        let name = self
+            .exchange(0xff, 0x83, 0xb5, &[0x40 + slot - 1])
+            .ok()
+            .flatten();
+        let name = name
+            .as_deref()
+            .and_then(parse_codename)
+            .or_else(|| mx_revolution.then(|| "Logitech MX Revolution".into()));
+        Ok(Some((name, reading)))
+    }
+
+    fn read_registers(&self, slot: u8) -> Result<Option<Charge>> {
+        for register in [0x0d, 0x07] {
+            let reply = self.exchange(slot, 0x81, register, &[])?;
+            if let Some(reading) = reply
+                .as_deref()
+                .and_then(|reply| parse_register(register, reply))
+            {
+                return Ok(Some(reading));
+            }
+        }
+        Ok(None)
+    }
+
     fn feature(&mut self, slot: u8, id: u16) -> Result<Option<u8>> {
         let reply = self.request(slot, 0, 0, &id.to_be_bytes())?;
         Ok(reply
@@ -91,22 +194,40 @@ impl Link<'_> {
             self.software_id + 1
         };
         let selector = command << 4 | self.software_id;
+        self.exchange(slot, feature, selector, args)
+    }
+
+    fn exchange(&self, slot: u8, index: u8, selector: u8, args: &[u8]) -> Result<Option<Vec<u8>>> {
         let mut frame = [0; 20];
-        frame[..4].copy_from_slice(&[0x11, slot, feature, selector]);
+        frame[..4].copy_from_slice(&[self.report_id, slot, index, selector]);
         frame[4..4 + args.len()].copy_from_slice(args);
-        if self.device.write(&frame)? != frame.len() {
+        let frame = if self.report_id == 0x10 {
+            &frame[..7]
+        } else {
+            &frame
+        };
+        if self.device.write(frame)? != frame.len() {
             return Err("Incomplete HID++ request".into());
         }
-        Ok(input(self.device, Duration::from_millis(180), |reply| {
-            if matches!(reply, [0x10 | 0x11, addr, 0xff, index, op, ..] if (*addr, *index, *op) == (slot, feature, selector)) {
-                return Some(None);
-            }
-            if matches!(reply, [0x10, addr, 0x8f, index, op, ..] if (*addr, *index, *op) == (slot, feature, selector)) {
-                return Some(None);
-            }
-            let [0x10 | 0x11, addr, index, op, payload @ ..] = reply else { return None; };
-            ((*addr, *index, *op) == (slot, feature, selector)).then(|| Some(payload.to_vec()))
-        })?.flatten())
+        Ok(input(
+            self.device,
+            Duration::from_millis(180),
+            |reply| match reply {
+                [0x10, addr, 0x8f, feature, op, ..]
+                | [0x10 | 0x11, addr, 0xff, feature, op, ..]
+                    if (*addr, *feature, *op) == (slot, index, selector) =>
+                {
+                    Some(None)
+                }
+                [0x10 | 0x11, addr, feature, op, payload @ ..]
+                    if (*addr, *feature, *op) == (slot, index, selector) =>
+                {
+                    Some(Some(payload.to_vec()))
+                }
+                _ => None,
+            },
+        )?
+        .flatten())
     }
 }
 
@@ -122,9 +243,93 @@ fn parse_battery(data: &[u8]) -> Option<Charge> {
     Some((*percent, charging))
 }
 
+fn parse_codename(data: &[u8]) -> Option<String> {
+    let length = usize::from(*data.get(1)?);
+    let name = std::str::from_utf8(data.get(2..2 + length)?).ok()?;
+    (!name.trim().is_empty() && !name.contains('\0')).then(|| name.to_owned())
+}
+
+fn parse_register(register: u8, data: &[u8]) -> Option<Charge> {
+    match (register, data) {
+        (0x0d, [percent @ 0..=100, _, state, ..]) => {
+            let charging = match state & 0xf0 {
+                0x30 | 0x90 => Some(false),
+                0x50 => Some(true),
+                _ => return None,
+            };
+            Some((*percent, charging))
+        }
+        (0x07, [level, state, ..]) => {
+            let percent = match level {
+                1 => 5,
+                3 => 20,
+                5 => 50,
+                7 => 90,
+                _ => return None,
+            };
+            let charging = match state {
+                0 | 0x22 => Some(false),
+                0x21 => Some(true),
+                _ => None,
+            };
+            Some((percent, charging))
+        }
+        _ => None,
+    }
+}
+
+fn parse_voltage(data: &[u8]) -> Option<Charge> {
+    let [high, low, flags, ..] = *data else {
+        return None;
+    };
+    let millivolts = u16::from_be_bytes([high, low]);
+    if !(3000..4500).contains(&millivolts) {
+        return None;
+    }
+    let charging = match (flags & 0x80 != 0, flags & 7) {
+        (true, 0) => Some(true),
+        (true, 1) => return Some((100, Some(false))),
+        (false, _) | (true, 2) => Some(false),
+        _ => None,
+    };
+    let percent = voltage_percent(millivolts);
+    Some((percent, charging))
+}
+
+fn voltage_percent(millivolts: u16) -> u8 {
+    // Solaar's Li-ion curve, interpolated between voltage readings.
+    const CURVE: &[(u16, u16)] = &[
+        (3500, 0),
+        (3579, 2),
+        (3646, 5),
+        (3671, 10),
+        (3717, 20),
+        (3751, 30),
+        (3778, 40),
+        (3811, 50),
+        (3859, 60),
+        (3922, 70),
+        (3989, 80),
+        (4067, 90),
+        (4186, 100),
+    ];
+    let voltage = millivolts.max(CURVE[0].0);
+    for window in CURVE.windows(2) {
+        let (low, low_percent) = window[0];
+        let (high, high_percent) = window[1];
+        if voltage <= high {
+            let span = high - low;
+            return (low_percent
+                + ((voltage - low) * (high_percent - low_percent) + span / 2) / span)
+                as u8;
+        }
+    }
+    100
+}
+
 #[cfg(test)]
 mod tests {
-    use super::parse_battery;
+    use super::{parse_battery, parse_register, parse_voltage, report_id};
 
     #[test]
     fn only_uses_numeric_hidpp_readings() {
@@ -132,5 +337,22 @@ mod tests {
         assert_eq!(parse_battery(&[100, 1, 3]), Some((100, Some(false))));
         assert_eq!(parse_battery(&[0, 4, 0]), None);
         assert_eq!(parse_battery(&[255, 0, 0]), None);
+    }
+
+    #[test]
+    fn reads_old_registers_and_estimates_charge_from_voltage() {
+        assert_eq!(parse_register(0x0d, &[42, 0, 0x50]), Some((42, Some(true))));
+        assert_eq!(parse_register(0x07, &[3, 0]), Some((20, Some(false))));
+        assert_eq!(parse_register(0x07, &[0, 0x21]), None);
+        assert_eq!(parse_voltage(&[0x0e, 0xe3, 0x80]), Some((50, Some(true))));
+        assert_eq!(parse_voltage(&[0x10, 0x40, 0x81]), Some((100, Some(false))));
+        assert_eq!(parse_voltage(&[0, 0, 0x80]), None);
+    }
+
+    #[test]
+    fn scopes_alternate_collections_to_superstrike() {
+        assert_eq!(report_id(0xc54f, (0xff43, 0x0302)), Some(0x11));
+        assert_eq!(report_id(0xc0a9, (0xff43, 0x0301)), Some(0x10));
+        assert_eq!(report_id(0xc54d, (0xff43, 0x0302)), None);
     }
 }

@@ -16,11 +16,17 @@ One mouse appears in the panel. The indicator takes the first available level fr
 
 ### Direct USB models
 
-Look up your mouse by name, then compare its receiver or cable ID with `lsusb`. A USB ID can appear in more than one row when models share hardware. Rows named for a receiver cover compatible paired mice. Logitech receivers need a paired mouse that reports a percentage through HID++ 2.0. The direct readers are based on device reports and upstream protocol work. Local hardware testing covers the Viper V3 Pro.
+Look up your mouse by name and check its receiver or cable ID with `lsusb`. Models that share a receiver can have the same ID. The reading depends on the paired mouse. Some Logitech mice report voltage or a few charge levels, which Mouse Battery converts to an approximate percentage.
+
+The Viper V3 Pro was tested on Ubuntu. The other entries come from upstream drivers and device reports.
 
 | Mouse model or receiver | USB VID:PID |
 | --- | --- |
+| AJAZZ AJ159 PRO | `3151:402d` |
 | AJAZZ AJ179 V2 | `3554:f514` |
+| Arbiter Studio Akitsu | `373e:0009`, `373e:000a` |
+| Arbiter Studio Akitsu 3950 | `373e:0038`, `373e:0039` |
+| Arbiter Studio Akitsu Medium | `373e:0066`, `373e:0067` |
 | ARDOR GAMING Alpha | `3554:f539` |
 | ARDOR GAMING Phantom Pro | `3554:f5c4` |
 | ARDOR GAMING Phantom Pro V2 | `3554:f52d` |
@@ -31,15 +37,16 @@ Look up your mouse by name, then compare its receiver or cable ID with `lsusb`. 
 | ASUS ROG Gladius III Wireless | `0b05:197d`, `0b05:197f` |
 | ASUS ROG Harpe Ace Aim Lab Edition | `0b05:1a92`, `0b05:1a94` |
 | ASUS ROG Harpe Ace Extreme | `0b05:1b67` |
-| ASUS ROG Harpe Ace Mini | `0b05:1b63` |
+| ASUS ROG Harpe Ace Mini | `0b05:1ace`, `0b05:1b63` |
 | ASUS ROG Harpe II Ace | `0b05:1ad0`, `0b05:1c69` |
 | ASUS ROG Harpe II Extreme | `0b05:1ad0` |
 | ASUS ROG Keris EVA Edition | `0b05:1a57`, `0b05:1a59` |
-| ASUS ROG Keris II Ace | `0b05:1b16` |
+| ASUS ROG Keris II Ace | `0b05:1ace`, `0b05:1b16` |
 | ASUS ROG Keris II Origin | `0b05:1c0c` |
 | ASUS ROG Keris II Origin KJP | `0b05:1d4c` |
 | ASUS ROG Keris Wireless | `0b05:195e`, `0b05:1960` |
 | ASUS ROG Keris Wireless Aimpoint | `0b05:1a66`, `0b05:1a68` |
+| ASUS ROG OMNI receiver | `0b05:1ace` |
 | ASUS ROG Pugio II | `0b05:1906`, `0b05:1908` |
 | ASUS ROG Spatha X | `0b05:1977`, `0b05:1979` |
 | ASUS ROG Strix Impact II Wireless | `0b05:1947`, `0b05:1949` |
@@ -73,8 +80,14 @@ Look up your mouse by name, then compare its receiver or cable ID with `lsusb`. 
 | AULA X9 | `320f:22ba` |
 | AULA X9 Ultra | `320f:22a0` |
 | CHERRY XTRFY (1K receiver) | `046a:0330` |
+| Cooler Master MM712 | `2516:0169`, `2516:01b7` |
+| Cooler Master MM731 | `2516:0167`, `2516:01b7` |
+| Corsair Dark Core RGB Pro SE | `1b1c:1b7f` |
+| Corsair M65 RGB Ultra Wireless | `1b1c:1ba6`, `1b1c:1bb5` |
+| Corsair M75 Wireless | `1b1c:1bdc` |
 | Corsair Sabre V2 Pro MG | `1b1c:2b34` |
 | Corsair Sabre v2 Pro Ultralight | `1b1c:2b2a` |
+| Corsair Sabre v3 Pro Ultralight | `1b1c:2b42`, `1b1c:2b43` |
 | Cougar Revenger Pro | `3554:f5dc`, `3554:f5de`, `3554:f5df` |
 | DAREU A950 PRO | `260d:1115` |
 | DAREU A950 Wing | `260d:1154`, `260d:1196` |
@@ -83,6 +96,8 @@ Look up your mouse by name, then compare its receiver or cable ID with `lsusb`. 
 | Dark Project ME5 Pro | `3554:f5b9`, `3554:f5bc`, `3554:fb2d` |
 | Dark Project Nexus | `3554:f53e` |
 | Dark Project Novus SE | `3554:fb08`, `3554:fb09` |
+| Darmoshark N5 | `1915:0723`, `1915:073c` |
+| Delux M900 Pro | `1d57:fa65` |
 | Endgame Gear OP1w 4K | `3367:1970` |
 | Endgame Gear OP1w 4K v2 | `3367:1970` |
 | Endgame Gear OP1we | `3367:1961` |
@@ -92,7 +107,37 @@ Look up your mouse by name, then compare its receiver or cable ID with `lsusb`. 
 | ENDORFY LIV Plus Wireless | `3299:00a7` |
 | ENDORFY LIV Wireless | `3738:00b0` |
 | Force One Phantom PRO | `3554:f5ca`, `3554:f5cc` |
-| G-Wolves 8K mouse | `33e4:3854` |
+| G-Wolves 8K receiver | `33e4:3850`, `33e4:3854` |
+| G-Wolves Fenrir | `33e4:3508`, `33e4:3517`, `33e4:3591`, `33e4:3850` |
+| G-Wolves Fenrir Asym | `33e4:3519`, `33e4:3854` |
+| G-Wolves Fenrir Max | `33e4:3708`, `33e4:3717` |
+| G-Wolves Fenrir Max Asym | `33e4:1619`, `33e4:3854` |
+| G-Wolves Fenrir Pro | `33e4:3608`, `33e4:3617`, `33e4:3619`, `33e4:3854` |
+| G-Wolves HSK Lite | `33e4:7203`, `33e4:7204` |
+| G-Wolves HSK Plus | `33e4:5907`, `33e4:5908`, `33e4:5917` |
+| G-Wolves HSK Plus ACE | `33e4:5903`, `33e4:5904` |
+| G-Wolves HSK Pro | `33e4:5807`, `33e4:5808`, `33e4:5817` |
+| G-Wolves HSK Pro 2.0 | `33e4:1719`, `33e4:3854`, `33e4:6808`, `33e4:6817` |
+| G-Wolves HSK Pro ACE | `33e4:5803`, `33e4:5804` |
+| G-Wolves HT-S2 | `33e4:7904`, `33e4:7913` |
+| G-Wolves HT-S2 Pro | `33e4:7908`, `33e4:7917` |
+| G-Wolves HTM Plus | `33e4:3808`, `33e4:3817` |
+| G-Wolves HTR | `33e4:7704`, `33e4:7713` |
+| G-Wolves HTR Pro | `33e4:7708`, `33e4:7717` |
+| G-Wolves HTS Plus | `33e4:3854`, `33e4:5407`, `33e4:5408`, `33e4:5417`, `33e4:5418`, `33e4:5419` |
+| G-Wolves HTS Plus ACE | `33e4:5403`, `33e4:5404` |
+| G-Wolves HTS Plus Pro | `33e4:3854`, `33e4:5219` |
+| G-Wolves HTS Ultra | `33e4:3850`, `33e4:5308`, `33e4:5317`, `33e4:5391` |
+| G-Wolves HTX | `33e4:5707`, `33e4:5708`, `33e4:5717` |
+| G-Wolves HTX ACE | `33e4:5703`, `33e4:5704` |
+| G-Wolves HTX Mini | `33e4:2708`, `33e4:2717`, `33e4:2719`, `33e4:2791`, `33e4:3850`, `33e4:3854` |
+| G-Wolves HTX Mini Asym | `33e4:2619`, `33e4:3854` |
+| G-Wolves HTXU | `33e4:3854`, `33e4:5608`, `33e4:5617`, `33e4:5618`, `33e4:5619` |
+| G-Wolves Lupine II | `33e4:3854`, `33e4:9929` |
+| G-Wolves Lycan | `33e4:3854`, `33e4:4718`, `33e4:4719` |
+| G-Wolves VUK | `33e4:3908`, `33e4:3917` |
+| G-Wolves VUK Mini | `33e4:2119`, `33e4:3854` |
+| G-Wolves WARG | `33e4:3854`, `33e4:4219` |
 | Glorious Model D Wireless | `258a:2023` |
 | Glorious Model D- Wireless | `258a:2025` |
 | Glorious Model O Wireless | `258a:2022` |
@@ -121,9 +166,33 @@ Look up your mouse by name, then compare its receiver or cable ID with `lsusb`. 
 | LAMZU Maya X | `373e:001c`, `373e:001e` |
 | LAMZU Thorn | `3554:f50f`, `3554:f510` |
 | Logitech Bolt receiver | `046d:c548` |
-| Logitech G PRO X3 SUPERSTRIKE | `046d:c54f` |
-| Logitech G502 X PLUS | `046d:c547` |
+| Logitech G PRO 2 LIGHTSPEED | `046d:c09a` |
+| Logitech G PRO Wireless | `046d:c088` |
+| Logitech G PRO X SUPERLIGHT | `046d:c094` |
+| Logitech G PRO X SUPERLIGHT 2 | `046d:c09b` |
+| Logitech G PRO X SUPERLIGHT 2 DEX | `046d:c54d` |
+| Logitech G PRO X3 SUPERSTRIKE | `046d:c0a9`, `046d:c54f` |
+| Logitech G305 LIGHTSPEED | `046d:c53f` |
+| Logitech G403 Wireless | `046d:c082` |
+| Logitech G502 LIGHTSPEED | `046d:c08d`, `046d:c539` |
+| Logitech G502 X LIGHTSPEED | `046d:c098`, `046d:c547` |
+| Logitech G502 X PLUS | `046d:c095`, `046d:c547` |
+| Logitech G604 LIGHTSPEED | `046d:c539` |
+| Logitech G700 | `046d:c06b` |
+| Logitech G700s | `046d:c07c` |
+| Logitech G703 LIGHTSPEED | `046d:c087` |
+| Logitech G703 LIGHTSPEED HERO | `046d:c090` |
+| Logitech G900 Chaos Spectrum | `046d:c081` |
+| Logitech G903 LIGHTSPEED | `046d:c086` |
+| Logitech G903 LIGHTSPEED HERO | `046d:c091` |
 | Logitech LIGHTSPEED receiver | `046d:c539`, `046d:c53a`, `046d:c53d`, `046d:c53f`, `046d:c541`, `046d:c545`, `046d:c547`, `046d:c54d`, `046d:c54f` |
+| Logitech MX Anywhere 3 | `046d:c52b`, `046d:c532` |
+| Logitech MX Anywhere 3 for Business | `046d:c548` |
+| Logitech MX Anywhere 3S | `046d:c548` |
+| Logitech MX Master 3S | `046d:c548` |
+| Logitech MX Revolution | `046d:c525` |
+| Logitech MX Vertical | `046d:c08a` |
+| Logitech Nano receiver | `046d:c518`, `046d:c51a`, `046d:c51b`, `046d:c521`, `046d:c525`, `046d:c526`, `046d:c52e`, `046d:c52f`, `046d:c531`, `046d:c534`, `046d:c535`, `046d:c537` |
 | Logitech Unifying receiver | `046d:c52b`, `046d:c532` |
 | MCHOSE A5 Pro Max | `2023:f013`, `2023:f015`, `2023:f019` |
 | MCHOSE A7 V2 Pro | `3837:100a`, `3837:4018` |
@@ -131,6 +200,11 @@ Look up your mouse by name, then compare its receiver or cable ID with `lsusb`. 
 | MCHOSE G7 | `a8a5:2255` |
 | MCHOSE L7 Pro | `5253:1020` |
 | MCHOSE M7 Ultra | `5253:0031`, `5253:1020` |
+| MSI Clutch GM31 Lightweight Wireless | `0db0:0d3b`, `0db0:0d3c` |
+| MSI Clutch GM41 Lightweight Wireless | `0db0:0d4b`, `0db0:0d4c` |
+| MSI VERSA 300 ELITE WIRELESS | `0db0:9e22` |
+| MSI VERSA PRO WIRELESS | `0db0:1fc6` |
+| Ninjutso Sora V2 | `1915:ae11`, `1915:ae1c` |
 | Ninjutso Sora V3 | `093a:e010`, `093a:eb02` |
 | Ninjutso Ten | `093a:e020`, `093a:eb01` |
 | Ninjutso Ten Air | `093a:e020`, `093a:eb01` |
@@ -142,12 +216,56 @@ Look up your mouse by name, then compare its receiver or cable ID with `lsusb`. 
 | Pulsar X2N CrazyLight | `3710:3510`, `3710:5406` |
 | Pwnage Symm 3 | `3662:2012` |
 | Rapoo VT9 Pro | `24ae:185a` |
+| Razer Atheris | `1532:0062` |
+| Razer Basilisk Mobile | `1532:00d3`, `1532:00d4` |
+| Razer Basilisk Ultimate | `1532:0086`, `1532:0088` |
+| Razer Basilisk V3 Pro | `1532:00aa`, `1532:00ab` |
+| Razer Basilisk V3 Pro 35K | `1532:00cc`, `1532:00cd` |
+| Razer Basilisk V3 Pro 35K Phantom Green Edition | `1532:00d6`, `1532:00d7` |
+| Razer Basilisk V3 X HyperSpeed | `1532:00b9` |
+| Razer Basilisk V4 HyperSpeed | `1532:00ea`, `1532:00eb` |
+| Razer Basilisk V4 Pro | `1532:00e2`, `1532:00e3` |
+| Razer Basilisk X HyperSpeed | `1532:0083` |
+| Razer Cobra HyperSpeed | `1532:00da`, `1532:00db` |
+| Razer Cobra Pro | `1532:00af`, `1532:00b0` |
+| Razer DeathAdder V2 Pro | `1532:007c`, `1532:007d` |
+| Razer DeathAdder V2 X HyperSpeed | `1532:009c` |
+| Razer DeathAdder V3 HyperSpeed | `1532:00c4`, `1532:00c5` |
+| Razer DeathAdder V3 Pro | `1532:00b6`, `1532:00b7`, `1532:00c2`, `1532:00c3` |
+| Razer DeathAdder V4 Pro | `1532:00be`, `1532:00bf` |
+| Razer HyperPolling Wireless Dongle | `1532:00b3` |
+| Razer Lancehead | `1532:0059`, `1532:005a` |
+| Razer Lancehead Wireless | `1532:006f`, `1532:0070` |
+| Razer Mamba (2012) | `1532:0024`, `1532:0025` |
+| Razer Mamba Chroma | `1532:0044`, `1532:0045` |
+| Razer Mamba Wireless (2018) | `1532:0072`, `1532:0073` |
+| Razer Naga Epic | `1532:001f` |
+| Razer Naga Epic Chroma | `1532:003e`, `1532:003f` |
+| Razer Naga Pro | `1532:008f`, `1532:0090` |
+| Razer Naga V2 HyperSpeed | `1532:00b4` |
+| Razer Naga V2 Pro | `1532:00a7`, `1532:00a8` |
+| Razer Naga V3 Pro | `1532:00e7`, `1532:00e8` |
+| Razer Orochi V2 | `1532:0094` |
+| Razer Orochi V2 (2026) | `1532:00e0` |
+| Razer Ouroboros | `1532:0032` |
+| Razer Pro Click | `1532:0077`, `1532:0080` |
+| Razer Pro Click Mini | `1532:009a` |
+| Razer Pro Click V2 | `1532:00d0`, `1532:00d1` |
+| Razer Pro Click V2 Vertical Edition | `1532:00c7`, `1532:00c8` |
+| Razer Viper Mini Signature Edition | `1532:009e`, `1532:009f` |
+| Razer Viper Ultimate | `1532:007a`, `1532:007b` |
+| Razer Viper V2 Pro | `1532:00a5`, `1532:00a6` |
+| Razer Viper V3 HyperSpeed | `1532:00b8` |
 | Razer Viper V3 Pro | `1532:00c0`, `1532:00c1` |
+| Razer Viper V3 Pro SE | `1532:00de`, `1532:00df` |
+| Razer Viper V4 Pro | `1532:00e5`, `1532:00e6` |
 | Red Square Kiro | `3554:fb5a` |
 | Redragon M913 | `3554:f55d` |
 | Redragon M916 Pro | `3554:f55d` |
+| Royal Kludge MG6 Pro | `2e3c:00a5`, `2e3c:00a6`, `2e3c:00e5`, `2e3c:00e6` |
 | Scyrox 8K receiver | `3554:f5f7` |
 | Scyrox V8 | `3554:f5f6`, `3554:f5f7` |
+| Sprime PM1 | `1915:ac11`, `1915:ac12`, `1915:ac13`, `1915:ac1c`, `1915:ad8c` |
 | SteelSeries Aerox 3 Wireless | `1038:1838`, `1038:183a` |
 | SteelSeries Aerox 3 Wireless CS2 Dragon Lore Edition | `1038:1878` |
 | SteelSeries Aerox 5 Wireless | `1038:1852`, `1038:1854` |
@@ -159,6 +277,7 @@ Look up your mouse by name, then compare its receiver or cable ID with `lsusb`. 
 | SteelSeries Prime Wireless | `1038:1840`, `1038:1842` |
 | SteelSeries Rival 3 Wireless | `1038:1830` |
 | SteelSeries Rival 3 Wireless Gen 2 | `1038:1872` |
+| SteelSeries Rival 650 Wireless | `1038:1726`, `1038:172b` |
 | Teevolution Terra Pro | `3554:f520`, `3554:f523` |
 | VAXEE wireless receivers | `3057:1001`, `3057:1002`, `3057:2001`, `3057:2002` |
 | VAXEE ZYGEN NP-01S V2 Wireless | `3057:1011` |
@@ -186,6 +305,9 @@ Look up your mouse by name, then compare its receiver or cable ID with `lsusb`. 
 | WLmouse Beast X Max | `36a7:a880`, `36a7:a881` |
 | WLmouse Beast X Mini Pro | `36a7:a868` |
 | Zaopin Z2 4K | `3554:f526`, `3554:f527` |
+| ZOWIE EC1-CW | `04a5:8005`, `04a5:8006` |
+| ZOWIE EC2-CW | `04a5:8005`, `04a5:8006` |
+| ZOWIE EC3-CW | `04a5:8005`, `04a5:8006` |
 
 ## Install on Ubuntu
 
@@ -245,7 +367,9 @@ sudo udevadm control --reload-rules
 
 ## Protocol sources
 
-The USB readers use battery commands documented by [OpenRazer](https://github.com/openrazer/openrazer/blob/master/driver/razerchromacommon.c), [Solaar](https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/hidpp20.py), [Rivalcfg](https://github.com/flozz/rivalcfg/tree/master/rivalcfg/devices), [HaloBattery](https://github.com/HeyOkay/HaloBattery/blob/main/docs/protocols.md) and [BatteryHub](https://github.com/ferloom/Wireless-Device-Battery-Monitor). See also the reports for [Dark Project ME5 Pro](https://github.com/Nuitfanee/ClickSync/issues/13) and [IO Aurora](https://github.com/HeyOkay/HaloBattery/issues/493), the [Attack Shark R5 Ultra bridge](https://github.com/maxboeer/attackshark-battery-bridge), [mousebatt](https://github.com/ryanlewis/mousebatt) for VAXEE, and [vole](https://github.com/johanneszab/vole) and [xm2we-linux](https://github.com/okms/xm2we-linux) for Endgame Gear.
+The USB readers use battery commands documented by [OpenRazer](https://github.com/openrazer/openrazer/blob/master/driver/razermouse_driver.c), [Solaar](https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/hidpp20.py), [Rivalcfg](https://github.com/flozz/rivalcfg/tree/master/rivalcfg/devices), [HaloBattery](https://github.com/HeyOkay/HaloBattery/blob/main/docs/protocols.md) and [BatteryHub](https://github.com/ferloom/Wireless-Device-Battery-Monitor). See also the reports for [Dark Project ME5 Pro](https://github.com/Nuitfanee/ClickSync/issues/13) and [IO Aurora](https://github.com/HeyOkay/HaloBattery/issues/493), the [Attack Shark R5 Ultra bridge](https://github.com/maxboeer/attackshark-battery-bridge), [mousebatt](https://github.com/ryanlewis/mousebatt) for VAXEE, and [vole](https://github.com/johanneszab/vole) and [xm2we-linux](https://github.com/okms/xm2we-linux) for Endgame Gear.
+
+OpenRazer's reports for the [Basilisk V4 Pro](https://github.com/openrazer/openrazer/pull/2975), [Basilisk V4 HyperSpeed](https://github.com/openrazer/openrazer/pull/2959) and [Naga V3 Pro](https://github.com/openrazer/openrazer/pull/2945) give the USB interfaces for those models. The [G-Wolves web driver](https://mouse.xyz/Config/env-models.json) lists the cable and receiver IDs. The [Linux HID++ driver](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-logitech-hidpp.c) and [OpenLogi's receiver notes](https://github.com/AprilNEA/OpenLogi/issues/512) cover additional Logitech models.
 
 ## License
 

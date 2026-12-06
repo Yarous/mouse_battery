@@ -1,6 +1,7 @@
 mod catalog;
 mod extra;
 mod logitech;
+mod razer;
 
 use std::{
     thread,
@@ -14,8 +15,14 @@ use super::{
     append_rule,
 };
 
-const NO_REPLY: &str = "No battery response from the receiver";
+const NO_REPLY: &str = "No mouse battery reply";
 type Charge = (u8, Option<bool>);
+
+#[derive(Clone, Copy)]
+enum GWolvesReport {
+    Modern,
+    Legacy { cable: bool },
+}
 
 #[derive(Clone, Copy)]
 enum Protocol {
@@ -26,15 +33,29 @@ enum Protocol {
     MchoseG7,
     Aerox(u8),
     Rival,
+    Rival650,
     Inphic,
     Rapoo,
     Vaxee,
-    Logitech,
+    Logitech(logitech::Connection),
+    GWolves(GWolvesReport),
+    Msi,
+    MsiPro,
+    MsiGm41,
+    CoolerMaster,
+    Darmoshark,
+    NinjaForce,
+    ZowieCw,
+    CorsairBragi,
+    CorsairSlipstreamV2,
+    RoyalKludge,
+    Ajazz159,
     Aula580,
     Aula580Se,
     Aula590,
     Aula8k(bool),
     Asus(u8, bool),
+    AsusOmni,
     HyperX,
     Endgame4k,
     EndgameWe,
@@ -42,6 +63,7 @@ enum Protocol {
     Keychron,
     Ninjutso(bool),
     Nzxt,
+    Razer(razer::Profile),
 }
 
 impl Protocol {
@@ -49,39 +71,61 @@ impl Protocol {
         let usage = (device.usage_page(), device.usage());
         match self {
             Self::Compx => usage == (0xff02, 2),
-            Self::Realtek => device.interface_number() == 2 && usage == (0xff01, 1),
+            Self::Realtek => usage == (0xff01, 1),
             Self::Feature83 => usage.0 == 0xffff,
             Self::Attack83 => matches!(usage, (0xffff, 0) | (0xff00, 1)),
             Self::MchoseG7 => usage.0 == 0xff01,
             Self::Aerox(_) | Self::Rival => usage == (0xffc0, 1),
+            Self::Rival650 | Self::Razer(_) => true,
             Self::Inphic => usage == (0x000a, 0),
-            Self::Rapoo => device.interface_number() == 1 && matches!(usage, (0xff00, 2 | 0x0e)),
+            Self::Rapoo => matches!(usage, (0xff00, 2 | 0x0e)),
             Self::Vaxee => usage.0 == 0xff05,
-            Self::Logitech => matches!(usage, (0xff00, 2) | (0xff43, 0x0302)),
+            Self::Logitech(_) => logitech::report_id(device.product_id(), usage).is_some(),
+            Self::GWolves(_) => usage.0 >= 0xff00,
+            Self::Msi => matches!(usage, (0xff0d, 0x00b0) | (0xff00, 1)),
+            Self::MsiPro => usage == (0x00ff, 1),
+            Self::MsiGm41 => usage == (0xff10, 6),
+            Self::CoolerMaster => usage.0 == 0xff0a,
+            Self::Darmoshark => usage == (0xff0a, 1),
+            Self::NinjaForce => usage == (0xffa0, 1),
+            Self::ZowieCw => usage.0 == 0x00ff || usage.0 >= 0xff00,
+            Self::CorsairBragi | Self::CorsairSlipstreamV2 => usage == (0xff42, 1),
+            Self::RoyalKludge => matches!(usage, (0xff00 | 0xfff2, 1)),
+            Self::Ajazz159 => usage == (0xffff, 2),
             Self::Aula580 => usage.0 == 0xff02,
             Self::Aula580Se => usage == (0xff00, 1),
             Self::Aula590 | Self::Ninjutso(_) => usage == (0xff01, 1),
-            Self::Aula8k(_) => device.interface_number() == 1 && usage == (0xff1c, 0x0092),
-            Self::Asus(report_id, _) => {
-                device.interface_number() == if report_id == 0 { 0 } else { 2 } && usage.0 >= 0xff00
-            }
-            Self::HyperX => device.interface_number() == 2 && usage == (0xff00, 1),
+            Self::Aula8k(_) => usage == (0xff1c, 0x0092),
+            Self::Asus(_, _) => usage.0 >= 0xff00,
+            Self::AsusOmni => usage == (0xff01, 3),
+            Self::HyperX => usage == (0xff00, 1),
             Self::Endgame4k => usage == (0xff01, 2),
-            Self::EndgameWe => device.interface_number() == 1 && usage == (0xff02, 2),
-            Self::Glorious => device.interface_number() == 2 && matches!(usage.0, 0xffa0 | 0xffff),
+            Self::EndgameWe => usage == (0xff02, 2),
+            Self::Glorious => matches!(usage.0, 0xffa0 | 0xffff),
             Self::Keychron => usage == (0xffc1, 1),
             Self::Nzxt => usage == (0xffca, 1),
         }
     }
 
-    fn interface(self) -> &'static str {
+    fn interface(self) -> Option<u8> {
         match self {
-            Self::Asus(0, _) => r#"ATTRS{bInterfaceNumber}=="00""#,
-            Self::Realtek | Self::Logitech | Self::Asus(_, _) | Self::HyperX | Self::Glorious => {
-                r#"ATTRS{bInterfaceNumber}=="02""#
-            }
-            Self::Rapoo | Self::Aula8k(_) | Self::EndgameWe => r#"ATTRS{bInterfaceNumber}=="01""#,
-            _ => r#"ATTRS{bInterfaceSubClass}=="00""#,
+            Self::Razer(profile) => Some(profile.interface),
+            Self::Asus(0, _) | Self::Rival650 => Some(0),
+            Self::Realtek
+            | Self::Asus(_, _)
+            | Self::AsusOmni
+            | Self::HyperX
+            | Self::Glorious
+            | Self::Ajazz159 => Some(2),
+            Self::Rapoo
+            | Self::Aula8k(_)
+            | Self::EndgameWe
+            | Self::Msi
+            | Self::MsiPro
+            | Self::MsiGm41 => Some(1),
+            Self::CoolerMaster => Some(3),
+            Self::Logitech(connection) => Some(connection.interface()),
+            _ => None,
         }
     }
 }
@@ -110,13 +154,21 @@ const fn model(
 use Protocol::*;
 use catalog::MODELS;
 
+fn models() -> impl Iterator<Item = &'static Model> {
+    razer::MODELS.iter().chain(MODELS)
+}
+
 pub(super) fn read(api: &HidApi) -> Option<Result<Reading>> {
     let mut last_error = None;
-    for spec in MODELS {
+    for spec in models() {
         for &product in spec.products {
             for info in api.device_list().filter(|info| {
                 matches!(info.bus_type(), BusType::Usb)
                     && (info.vendor_id(), info.product_id()) == (spec.vendor, product)
+                    && spec
+                        .protocol
+                        .interface()
+                        .is_none_or(|number| info.interface_number() == i32::from(number))
                     && spec.protocol.control(info)
             }) {
                 let result = info
@@ -134,13 +186,13 @@ pub(super) fn read(api: &HidApi) -> Option<Result<Reading>> {
 }
 
 pub(super) fn append_rules(rules: &mut String) {
-    for spec in MODELS {
+    for spec in models() {
         append_rule(rules, spec.vendor, spec.products, spec.protocol.interface());
     }
 }
 
 pub(super) fn usb_devices() -> impl Iterator<Item = (u16, u16, &'static str)> {
-    MODELS.iter().flat_map(|spec| {
+    models().flat_map(|spec| {
         spec.products
             .iter()
             .map(|&product| (spec.vendor, product, spec.name))
@@ -157,10 +209,7 @@ fn read_model(device: &HidDevice, spec: &Model, info: &DeviceInfo) -> Result<Rea
             {
                 return Err("The USB interface does not expose the mouse battery report".into());
             }
-            let mut request = [0; 17];
-            request[..2].copy_from_slice(&[8, 4]);
-            request[16] = 0x49;
-            output(device, &request, parse_compx)?
+            read_compx(device)?
         }
         Realtek => read_realtek(device)?,
         Feature83 | Attack83 => feature83(device)?,
@@ -184,6 +233,10 @@ fn read_model(device: &HidDevice, spec: &Model, info: &DeviceInfo) -> Result<Rea
             request[1..3].copy_from_slice(&[0xaa, 1]);
             output(device, &request, parse_rival)?
         }
+        Rival650 => output(device, &[0, 0xaa, 1], |frame| match frame {
+            [level @ 0..=100, _, charging] => Some((*level, Some(*charging != 0))),
+            _ => None,
+        })?,
         Inphic => {
             let ((percent, charging), model_name) =
                 input(device, Duration::from_millis(2500), |data| {
@@ -211,6 +264,7 @@ fn read_model(device: &HidDevice, spec: &Model, info: &DeviceInfo) -> Result<Rea
         }
         Aula8k(_) => None,
         Asus(report_id, steps) => extra::asus(device, report_id, steps)?,
+        AsusOmni => extra::asus(device, 3, false)?,
         HyperX => extra::hyperx(device)?,
         Endgame4k => extra::endgame_4k(device)?,
         EndgameWe => extra::endgame_we(device)?,
@@ -219,9 +273,54 @@ fn read_model(device: &HidDevice, spec: &Model, info: &DeviceInfo) -> Result<Rea
         Ninjutso(online) => extra::ninjutso(device, online)?,
         Nzxt => extra::nzxt(device)?,
         Vaxee => read_vaxee(device)?,
-        Logitech => {
-            let (model_name, reading) = logitech::read(device)?.ok_or(NO_REPLY)?;
-            name = model_name.unwrap_or_else(|| "Logitech mouse".into());
+        Razer(profile) => Some(razer::read(device, profile)?),
+        GWolves(report) => {
+            let reading = if extra::check_reports(device, 0, 0, 0, 512)? {
+                match report {
+                    GWolvesReport::Legacy { cable } => extra::gwolves_legacy(device, cable),
+                    GWolvesReport::Modern => feature83(device),
+                }
+            } else {
+                Ok(None)
+            };
+            if !matches!(reading, Ok(Some(_)))
+                && product == 0x3854
+                && (info.usage_page(), info.usage()) == (0xff02, 2)
+            {
+                read_compx(device)?
+            } else {
+                reading?
+            }
+        }
+        Msi => extra::msi(device, false)?,
+        MsiPro => extra::msi(device, true)?,
+        MsiGm41 => input(device, Duration::from_millis(1500), |data| match data {
+            [0xa0, raw, 7, ..] => {
+                let percent = ((u16::from(*raw) * 51 + 1810) / 100).min(100) as u8;
+                Some((percent, None))
+            }
+            _ => None,
+        })?,
+        CoolerMaster => {
+            let (model_name, reading) = extra::cooler_master(device, product)?.ok_or(NO_REPLY)?;
+            name = model_name.into();
+            Some(reading)
+        }
+        Darmoshark => extra::darmoshark(device, product == 0x0723)?,
+        NinjaForce => extra::ninja_force(device, product)?,
+        ZowieCw => extra::zowie_cw(device)?,
+        CorsairBragi => extra::corsair_bragi(device, product)?,
+        CorsairSlipstreamV2 => extra::corsair_slipstream_v2(device, product == 0x2b43)?,
+        RoyalKludge => extra::royal_kludge(device)?,
+        Ajazz159 => extra::ajazz_159(device)?,
+        Logitech(connection) => {
+            let report =
+                logitech::report_id(product, (info.usage_page(), info.usage())).ok_or(NO_REPLY)?;
+            let (model_name, reading) =
+                logitech::read(device, product, connection, report)?.ok_or(NO_REPLY)?;
+            if let Some(model_name) = model_name {
+                name = model_name;
+            }
             Some(reading)
         }
     };
@@ -251,11 +350,20 @@ fn output<T>(
     request: &[u8],
     parse: impl Fn(&[u8]) -> Option<T>,
 ) -> Result<Option<T>> {
+    output_with_timeout(device, request, Duration::from_millis(400), parse)
+}
+
+fn output_with_timeout<T>(
+    device: &HidDevice,
+    request: &[u8],
+    timeout: Duration,
+    parse: impl Fn(&[u8]) -> Option<T>,
+) -> Result<Option<T>> {
     let written = device.write(request)?;
     if written != request.len() {
         return Err("Incomplete HID request".into());
     }
-    input(device, Duration::from_millis(400), parse)
+    input(device, timeout, parse)
 }
 
 fn input<T>(
@@ -275,6 +383,13 @@ fn input<T>(
         }
     }
     Ok(None)
+}
+
+fn read_compx(device: &HidDevice) -> Result<Option<Charge>> {
+    let mut request = [0; 17];
+    request[..2].copy_from_slice(&[8, 4]);
+    request[16] = 0x49;
+    output(device, &request, parse_compx)
 }
 
 fn parse_compx(data: &[u8]) -> Option<Charge> {
@@ -415,6 +530,7 @@ fn parse_inphic(data: &[u8], product: u16) -> Option<(Charge, &'static str)> {
         (0xfa60, 0x55) => "Attack Shark X11",
         (0xfa60, 0x4e) => "Attack Shark X3 Max",
         (0xfa65, 0x95 | 0x90 | 0x93 | 0x99) => "Inphic In9 Pro",
+        (0xfa65, 0x3f) => "Delux M900 Pro",
         _ => return None,
     };
     let level = if *model_id == 0x10 {
@@ -485,6 +601,10 @@ mod tests {
         assert_eq!(
             parse_inphic(&[3, 0x10, 0x40, 3, 7], 0xfa60),
             Some(((70, Some(true)), "Attack Shark R1 / X6"))
+        );
+        assert_eq!(
+            parse_inphic(&[3, 0x3f, 0x40, 1, 74], 0xfa65),
+            Some(((74, Some(false)), "Delux M900 Pro"))
         );
         assert!(parse_inphic(&[3, 0x10, 0x50, 3, 7], 0xfa60).is_none());
         assert_eq!(
