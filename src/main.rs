@@ -7,7 +7,7 @@ use libappindicator::{AppIndicator, AppIndicatorStatus};
 
 const TITLE: &str = "Mouse Battery";
 const ID: &str = "mouse-battery";
-const POLL_INTERVAL_SECS: u32 = 30;
+const POLL_INTERVAL_SECS: u32 = 5;
 const UNAVAILABLE: &str = "Battery unavailable";
 const MOUSE_ICON: &str = "input-mouse-symbolic";
 const UNAVAILABLE_ICON: &str = "battery-missing-symbolic";

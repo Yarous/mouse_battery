@@ -1,6 +1,6 @@
 # Mouse Battery
 
-Mouse Battery shows a mouse's charge in the GNOME top bar. It checks for a new reading every 30 seconds. Click the indicator to see the model and charging status.
+Mouse Battery shows a mouse's charge in the GNOME top bar. It waits 5 seconds between battery checks. Click the indicator to see the model and charging status.
 
 | Icon | Meaning |
 | --- | --- |
