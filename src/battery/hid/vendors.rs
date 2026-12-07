@@ -421,10 +421,10 @@ fn read_realtek(device: &HidDevice) -> Result<Option<Charge>> {
             thread::sleep(Duration::from_millis(90));
             let mut response = [0; 65];
             response[0] = report_id;
-            if let Ok(len) = device.get_feature_report(&mut response[..size]) {
-                if let Some(reading) = parse_realtek(&response[..len], report_id) {
-                    return Ok(Some(reading));
-                }
+            if let Ok(len) = device.get_feature_report(&mut response[..size])
+                && let Some(reading) = parse_realtek(&response[..len], report_id)
+            {
+                return Ok(Some(reading));
             }
         }
     }

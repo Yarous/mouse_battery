@@ -1,12 +1,66 @@
 # Mouse Battery
 
-Mouse Battery shows a mouse's charge in the GNOME top bar. It waits 5 seconds between battery checks. Click the indicator to see the model and charging status.
+Mouse Battery shows a wireless mouse's charge in the Linux desktop tray or a status bar. It waits five seconds between battery checks. The tray and compatible widgets show the model and whether the mouse is charging.
 
-| Icon | Meaning |
+## Install on Linux
+
+The GitHub release installer supports x86-64 and ARM64 on Linux, including glibc and musl distributions. It installs the executable in `${XDG_BIN_HOME:-$HOME/.local/bin}` and opens an interactive setup menu when run in a terminal.
+
+```sh
+curl -fsSL https://github.com/Yarous/mouse_battery/releases/latest/download/install.sh | sh
+```
+
+You can also download and review `install.sh` from [Releases](https://github.com/Yarous/mouse_battery/releases), then run `sh install.sh`. Pass `--version v0.4.0` to select a release. For an unattended install, pass `--no-panel --no-udev`, then run `mouse-battery --setup` during your desktop session.
+
+**Debian and Ubuntu.** Download the `.deb` for your architecture from Releases, install it, and run setup as your desktop user. Reconnect a USB receiver or cable if you need direct USB readings.
+
+```sh
+sudo apt install ./mouse-battery_0.4.0_amd64.deb
+mouse-battery --setup
+```
+
+**Source checkout.** With Rust 1.88 or newer, run `sh install.sh --build` from the repository root. This also works on other Linux architectures supported by Rust and the project's dependencies.
+
+### Where to show the battery
+
+| Panel | What setup does |
 | --- | --- |
-| White battery with a lightning bolt | Charging. The fill shows the level in 10% steps. |
-| Mouse | The battery level is available. Charging is off or unknown. |
-| Missing battery | A reading is unavailable. The panel shows `—`. |
+| KDE Plasma and other StatusNotifier trays | Adds a tray item with percentage and tooltip. The setup can start it and enable desktop autostart. |
+| GNOME | Uses the same tray item through the [AppIndicator extension](https://github.com/ubuntu/gnome-shell-extension-appindicator). |
+| Waybar and Polybar | Offers the detected config or a path you enter. Select the bar and its left, center or right section. |
+| Swaybar and i3bar | Finds existing local `status_command` entries. Add the mouse on the left or right end of the status line while preserving existing blocks. |
+| Eww and Quickshell | Creates a widget alongside the chosen panel file. Set its position in your layout or use a placement marker. |
+| Ironbar | Provides a script module to paste into the start, center or end section. |
+| Other panels | Use `--text`, `--json` or `--watch` to build a custom widget. |
+
+Run `mouse-battery --setup` to set up another panel or change the selected section. The setup prioritizes panels that are running and looks for custom config paths passed to the panel process. It asks before writing and prints the path to a backup next to the edited file. For configs that inherit the relevant layout from another file, choose the file that defines the layout or use the snippet shown by setup.
+
+For **Eww**, add `;; mouse-battery: widget` on its own line inside the desired container. For **Quickshell**, add `// mouse-battery: widget` in the QML layout. Select that file in setup, and the installer replaces the marker with the corresponding widget. Alternatively add `(mouse-battery)` with `(include "./mouse-battery.yuck")` in Eww or `MouseBattery {}` in Quickshell after creating the component with setup.
+
+### USB permissions
+
+UPower, BlueZ and OpenRazer readings work using their existing services. To read a supported USB receiver directly, the install script can enable the device-specific udev rules with your permission. The Debian package includes those rules. Reconnect the receiver or cable after installing them.
+
+If your distribution manages udev rules declaratively, use `mouse-battery --udev-rules` or the shipped [rules file](70-mouse-battery.rules) in its configuration. On NixOS, add the file through `services.udev.extraRules`. The rules use `uaccess` to grant access to the active user, which requires a compatible desktop seat manager.
+
+### CLI
+
+```sh
+mouse-battery --once    # prints the percentage or reports a read error
+mouse-battery --text    # one label for a status bar
+mouse-battery --json    # one JSON status object
+mouse-battery --watch   # a JSON object per line, refreshed every 5 seconds
+```
+
+The JSON includes `available`, `percent`, `charging`, `model`, `text`, `tooltip`, and `class`. For an unavailable reading, `available` is false and the percentage, model and charging state are null. The status commands still succeed so that a sleeping mouse can recover on the next poll.
+
+For a custom Swaybar or i3bar config, use `mouse-battery --i3bar` to supply the whole status line. To append a battery block to an existing command, set `status_command mouse-battery --i3bar-wrap right 'i3status'` and replace `i3status` with your original command. Use the executable's full path if the compositor's PATH omits the install directory.
+
+### Upgrade or remove
+
+Rerun the installer to update the executable. Reload the panel if it runs a persistent `--watch` process. For a prior install managed by `mouse-battery.service`, restart that user service after an upgrade or disable it before moving to a bar widget. If you're upgrading from the original Razer Battery, disable its older `razer-battery.service` as well.
+
+To remove the app, remove the Mouse Battery entry from your panel or restore the backup printed by setup. Stop any tray instance and remove `${XDG_CONFIG_HOME:-$HOME/.config}/autostart/io.github.Yarous.MouseBattery.desktop` if you enabled autostart. Remove the executable from your install directory, or use your package manager for a `.deb` install. If you installed the script's udev rules, remove `/etc/udev/rules.d/70-mouse-battery.rules`, reload udev and reconnect the receiver.
 
 ## Which mice work
 
@@ -308,62 +362,6 @@ The Viper V3 Pro was tested on Ubuntu. The other entries come from upstream driv
 | ZOWIE EC1-CW | `04a5:8005`, `04a5:8006` |
 | ZOWIE EC2-CW | `04a5:8005`, `04a5:8006` |
 | ZOWIE EC3-CW | `04a5:8005`, `04a5:8006` |
-
-## Install on Ubuntu
-
-You'll need Rust 1.85 or newer and the [AppIndicator extension](https://github.com/ubuntu/gnome-shell-extension-appindicator). The standard Ubuntu GNOME session includes the extension.
-
-```sh
-sudo apt install build-essential pkg-config libgtk-3-dev libayatana-appindicator3-1
-cargo build --release --locked
-```
-
-### USB permissions
-
-Install the udev rules if Mouse Battery needs to read the receiver or cable directly. You can skip this step if UPower, BlueZ or OpenRazer already reports the charge. To check direct USB support, compare the receiver or cable ID from `lsusb` with the first column from `target/release/mouse-battery --list-usb`.
-
-```sh
-sudo install -m 644 70-mouse-battery.rules /etc/udev/rules.d/
-sudo udevadm control --reload-rules
-```
-
-Unplug and reconnect the receiver or cable after reloading. The rules give the active desktop user access to the listed USB interfaces. Reinstall the file if an update adds your USB ID. If you installed `70-razer-viper-battery.rules` before, you can remove it from `/etc/udev/rules.d/` when you install the new file.
-
-### Start the indicator
-
-If you're upgrading from Razer Battery, disable `razer-battery.service` with `systemctl --user disable --now razer-battery.service` before starting the new service.
-
-```sh
-install -Dm755 target/release/mouse-battery "$HOME/.local/bin/mouse-battery"
-install -Dm644 mouse-battery.service "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/mouse-battery.service"
-systemctl --user daemon-reload
-systemctl --user enable mouse-battery.service
-systemctl --user restart mouse-battery.service
-```
-
-## Check the reading
-
-`--once` prints the current percentage in the terminal. Wake the mouse if its receiver stopped reporting while idle. If the USB ID is listed but the terminal reports a permission error, check that you installed the udev rule and reconnected the receiver.
-
-```sh
-~/.local/bin/mouse-battery --once
-journalctl --user -u mouse-battery.service -n 20
-```
-
-## Uninstall
-
-```sh
-systemctl --user disable --now mouse-battery.service
-rm "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/mouse-battery.service" "$HOME/.local/bin/mouse-battery"
-systemctl --user daemon-reload
-```
-
-If you installed the USB rule, remove it and reconnect your receiver or cable.
-
-```sh
-sudo rm /etc/udev/rules.d/70-mouse-battery.rules
-sudo udevadm control --reload-rules
-```
 
 ## Protocol sources
 

@@ -417,10 +417,10 @@ pub(super) fn keychron(device: &HidDevice) -> Result<Option<Charge>> {
         let value = *frame.get(18)?;
         charge(value & 0x7f, value >> 7)
     };
-    if device.send_feature_report(&request).is_ok() {
-        if let Some(reading) = input(device, Duration::from_millis(200), decode)? {
-            return Ok(Some(reading));
-        }
+    if device.send_feature_report(&request).is_ok()
+        && let Some(reading) = input(device, Duration::from_millis(200), decode)?
+    {
+        return Ok(Some(reading));
     }
     output(device, &request, decode)
 }

@@ -12,11 +12,17 @@ jobs:
       - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
         with:
           persist-credentials: false
-      - name: Install build dependencies
-        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev
       - name: Install Rust components
         run: rustup component add --toolchain stable rustfmt clippy
       - run: cargo +stable fmt --check
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
       - run: cargo +stable test --locked
       - run: cargo +stable build --release --locked
+      - name: Check the installer
+        run: |
+          sh -n install.sh
+          sh -n packaging/build-release.sh
+          install_home="$(mktemp -d)"
+          XDG_BIN_HOME="$install_home/bin" sh install.sh --local target/release/mouse-battery --no-panel --no-udev
+          "$install_home/bin/mouse-battery" --json
+          rm -rf "$install_home"

@@ -1,0 +1,25 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+        with:
+          persist-credentials: false
+      - run: rustup target add --toolchain stable x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+      - run: cargo +stable test --locked
+      - run: sh packaging/build-release.sh "$GITHUB_REF_NAME"
+        env:
+          RUSTUP_TOOLCHAIN: stable
+      - name: Publish packages and installer
+        run: gh release create "$GITHUB_REF_NAME" target/distribution/* --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

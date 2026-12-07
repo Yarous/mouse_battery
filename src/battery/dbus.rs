@@ -1,12 +1,41 @@
-use std::collections::BTreeMap;
+use std::{collections::HashMap, time::Duration};
 
-use glib::{
-    Variant, VariantDict,
-    variant::{FromVariant, ObjectPath, ToVariant},
+use zbus::{
+    blocking::{Connection, Proxy, connection::Builder, fdo::ObjectManagerProxy},
+    proxy::CacheProperties,
+    zvariant::{OwnedObjectPath, OwnedValue},
 };
-use gtk::{gio, glib};
 
 use super::Reading;
+
+type Properties = HashMap<String, OwnedValue>;
+
+pub(super) fn system() -> Option<Reading> {
+    let bus = connect(Builder::system().ok()?)?;
+    upower(&bus).or_else(|| bluez(&bus))
+}
+
+fn connect(builder: Builder<'_>) -> Option<Connection> {
+    builder.method_timeout(Duration::from_secs(1)).build().ok()
+}
+
+fn proxy<'a>(
+    bus: &Connection,
+    name: &'a str,
+    path: &'a str,
+    interface: &'a str,
+) -> Option<Proxy<'a>> {
+    zbus::blocking::proxy::Builder::new(bus)
+        .destination(name)
+        .ok()?
+        .path(path)
+        .ok()?
+        .interface(interface)
+        .ok()?
+        .cache_properties(CacheProperties::No)
+        .build()
+        .ok()
+}
 
 const OPENRAZER: &str = "org.razer";
 const RAZER_DEVICE: &str = "razer.device.misc";
@@ -16,32 +45,28 @@ const UPOWER_DEVICE: &str = "org.freedesktop.UPower.Device";
 const BLUEZ: &str = "org.bluez";
 
 pub(super) fn openrazer() -> Option<Reading> {
-    let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).ok()?;
-    let (mut serials,): (Vec<String>,) = call(
-        &bus,
-        OPENRAZER,
-        "/org/razer",
-        "razer.devices",
-        "getDevices",
-        None,
-    )?;
+    let bus = connect(Builder::session().ok()?)?;
+    let mut serials: Vec<String> = proxy(&bus, OPENRAZER, "/org/razer", "razer.devices")?
+        .call("getDevices", &())
+        .ok()?;
 
     serials.sort_unstable();
     serials.iter().find_map(|serial| {
-        let path = ObjectPath::try_from(format!("/org/razer/device/{serial}")).ok()?;
-        let (kind,): (String,) = call(&bus, OPENRAZER, &path, RAZER_DEVICE, "getDeviceType", None)?;
+        let path = format!("/org/razer/device/{serial}");
+        let misc = proxy(&bus, OPENRAZER, &path, RAZER_DEVICE)?;
+        let kind: String = misc.call("getDeviceType", &()).ok()?;
         if kind != "mouse" {
             return None;
         }
 
-        let (value,): (f64,) = call(&bus, OPENRAZER, &path, RAZER_POWER, "getBattery", None)?;
-        let percent = percentage(value)?;
-        let model = call::<(String,)>(&bus, OPENRAZER, &path, RAZER_DEVICE, "getDeviceName", None)
-            .map(|(model,)| model)
+        let power = proxy(&bus, OPENRAZER, &path, RAZER_POWER)?;
+        let percent = percentage(power.call("getBattery", &()).ok()?)?;
+        let model = misc
+            .call::<_, _, String>("getDeviceName", &())
+            .ok()
             .filter(|model| !model.trim().is_empty())
             .unwrap_or_else(|| "Razer mouse".into());
-        let charging = call::<(bool,)>(&bus, OPENRAZER, &path, RAZER_POWER, "isCharging", None)
-            .map(|(charging,)| charging);
+        let charging = power.call("isCharging", &()).ok();
         Some(Reading {
             model,
             percent,
@@ -50,46 +75,39 @@ pub(super) fn openrazer() -> Option<Reading> {
     })
 }
 
-pub(super) fn upower() -> Option<Reading> {
-    let bus = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE).ok()?;
-    let (mut paths,): (Vec<ObjectPath>,) = call(
-        &bus,
-        UPOWER,
-        "/org/freedesktop/UPower",
-        UPOWER,
-        "EnumerateDevices",
-        None,
-    )?;
-    paths.sort_unstable();
+fn upower(bus: &Connection) -> Option<Reading> {
+    let mut paths: Vec<OwnedObjectPath> = proxy(bus, UPOWER, "/org/freedesktop/UPower", UPOWER)?
+        .call("EnumerateDevices", &())
+        .ok()?;
+    paths.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
     paths.iter().find_map(|path| {
-        let (properties,): (VariantDict,) = call(
-            &bus,
+        let properties = proxy(
+            bus,
             UPOWER,
-            path,
+            path.as_str(),
             "org.freedesktop.DBus.Properties",
-            "GetAll",
-            Some(&(UPOWER_DEVICE,).to_variant()),
-        )?;
+        )?
+        .call("GetAll", &(UPOWER_DEVICE,))
+        .ok()?;
         upower_reading(&properties)
     })
 }
 
-fn upower_reading(properties: &VariantDict) -> Option<Reading> {
+fn upower_reading(properties: &Properties) -> Option<Reading> {
     const MOUSE_KIND: u32 = 5;
     const EXACT_PERCENTAGE: u32 = 1;
 
-    if properties.lookup::<u32>("Type").ok()? != Some(MOUSE_KIND)
-        || properties
-            .lookup::<u32>("BatteryLevel")
+    if get::<u32>(properties, "Type").ok()? != Some(MOUSE_KIND)
+        || get::<u32>(properties, "BatteryLevel")
             .ok()?
             .is_some_and(|level| level != EXACT_PERCENTAGE)
-        || properties.lookup::<bool>("IsPresent").ok()? == Some(false)
+        || get::<bool>(properties, "IsPresent").ok()? == Some(false)
     {
         return None;
     }
 
-    let percent = percentage(properties.lookup::<f64>("Percentage").ok()??)?;
-    let charging = match properties.lookup::<u32>("State").ok().flatten() {
+    let percent = percentage(get::<f64>(properties, "Percentage").ok()??)?;
+    let charging = match get::<u32>(properties, "State").ok().flatten() {
         Some(1) => Some(true),
         Some(2..=6) => Some(false),
         _ => None,
@@ -104,19 +122,14 @@ fn upower_reading(properties: &VariantDict) -> Option<Reading> {
     })
 }
 
-pub(super) fn bluez() -> Option<Reading> {
-    type Interfaces = BTreeMap<String, VariantDict>;
-
-    let bus = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE).ok()?;
-    let (devices,): (BTreeMap<ObjectPath, Interfaces>,) = call(
-        &bus,
-        BLUEZ,
-        "/",
-        "org.freedesktop.DBus.ObjectManager",
-        "GetManagedObjects",
-        None,
-    )?;
-    devices.values().find_map(|interfaces| {
+fn bluez(bus: &Connection) -> Option<Reading> {
+    let devices = ObjectManagerProxy::new(bus, BLUEZ, "/")
+        .ok()?
+        .get_managed_objects()
+        .ok()?;
+    let mut devices: Vec<_> = devices.into_iter().collect();
+    devices.sort_unstable_by(|(left, _), (right, _)| left.as_str().cmp(right.as_str()));
+    devices.iter().find_map(|(_, interfaces)| {
         bluez_reading(
             interfaces.get("org.bluez.Device1")?,
             interfaces.get("org.bluez.Battery1")?,
@@ -124,17 +137,17 @@ pub(super) fn bluez() -> Option<Reading> {
     })
 }
 
-fn bluez_reading(device: &VariantDict, battery: &VariantDict) -> Option<Reading> {
-    let appearance = device.lookup::<u16>("Appearance").ok()?.unwrap_or(0);
-    let class = device.lookup::<u32>("Class").ok()?.unwrap_or(0);
+fn bluez_reading(device: &Properties, battery: &Properties) -> Option<Reading> {
+    let appearance = get::<u16>(device, "Appearance").ok()?.unwrap_or(0);
+    let class = get::<u32>(device, "Class").ok()?.unwrap_or(0);
     // HID Mouse appearance or a Classic Bluetooth pointing peripheral.
-    if device.lookup::<bool>("Connected").ok()? != Some(true)
+    if get::<bool>(device, "Connected").ok()? != Some(true)
         || !(appearance == 0x03c2 || (appearance == 0 && class & 0x1fc0 == 0x0580))
     {
         return None;
     }
 
-    let percent = battery.lookup::<u8>("Percentage").ok()??;
+    let percent = get::<u8>(battery, "Percentage").ok()??;
     (percent <= 100).then(|| Reading {
         model: device_name(device, "Alias")
             .or_else(|| device_name(device, "Name"))
@@ -144,78 +157,63 @@ fn bluez_reading(device: &VariantDict, battery: &VariantDict) -> Option<Reading>
     })
 }
 
-fn device_name(properties: &VariantDict, key: &str) -> Option<String> {
-    properties
-        .lookup::<String>(key)
+fn get<'a, T: TryFrom<&'a OwnedValue>>(
+    properties: &'a Properties,
+    key: &str,
+) -> std::result::Result<Option<T>, T::Error> {
+    properties.get(key).map(T::try_from).transpose()
+}
+
+fn device_name(properties: &Properties, key: &str) -> Option<String> {
+    get::<&str>(properties, key)
         .ok()?
         .filter(|name| !name.trim().is_empty())
+        .map(str::to_owned)
 }
 
 fn percentage(value: f64) -> Option<u8> {
     (0.0..=100.0).contains(&value).then(|| value.round() as u8)
 }
 
-fn call<T: FromVariant>(
-    bus: &gio::DBusConnection,
-    name: &str,
-    path: &str,
-    interface: &str,
-    method: &str,
-    args: Option<&Variant>,
-) -> Option<T> {
-    bus.call_sync(
-        Some(name),
-        path,
-        interface,
-        method,
-        args,
-        None,
-        gio::DBusCallFlags::NONE,
-        1_000,
-        gio::Cancellable::NONE,
-    )
-    .ok()?
-    .get()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zbus::zvariant::Str;
 
     #[test]
     fn reads_exact_percentages_and_keeps_unknown_charging_state() {
-        let properties = VariantDict::new(None);
-        properties.insert("Type", 5_u32);
-        properties.insert("Model", "Logitech MX Master 3S");
-        properties.insert("BatteryLevel", 1_u32);
-        properties.insert("Percentage", 49.8_f64);
+        let mut properties = Properties::new();
+        properties.insert("Type".into(), (5_u32).into());
+        properties.insert("Model".into(), Str::from("Logitech MX Master 3S").into());
+        properties.insert("BatteryLevel".into(), (1_u32).into());
+        properties.insert("Percentage".into(), (49.8_f64).into());
 
         let reading = upower_reading(&properties).unwrap();
         assert_eq!((reading.percent, reading.charging), (50, None));
-        properties.insert("State", 1_u32);
+        properties.insert("State".into(), (1_u32).into());
         assert_eq!(upower_reading(&properties).unwrap().charging, Some(true));
-        properties.insert("State", 4_u32);
+        properties.insert("State".into(), (4_u32).into());
         assert_eq!(upower_reading(&properties).unwrap().charging, Some(false));
     }
 
     #[test]
     fn skips_other_peripherals_and_coarse_or_invalid_percentages() {
-        let properties = VariantDict::new(None);
-        properties.insert("Type", 6_u32);
-        properties.insert("Vendor", "Razer USA, Ltd");
-        properties.insert("Percentage", 50_f64);
+        let mut properties = Properties::new();
+        properties.insert("Type".into(), (6_u32).into());
+        properties.insert("Vendor".into(), Str::from("Razer USA, Ltd").into());
+        properties.insert("Percentage".into(), (50_f64).into());
         assert!(upower_reading(&properties).is_none());
 
-        properties.insert("Type", 5_u32);
-        properties.insert("BatteryLevel", 6_u32);
+        properties.insert("Type".into(), (5_u32).into());
+        properties.insert("BatteryLevel".into(), (6_u32).into());
         assert!(upower_reading(&properties).is_none());
 
-        properties.insert("BatteryLevel", 1_u32);
-        properties.insert("IsPresent", false);
+        properties.insert("BatteryLevel".into(), (1_u32).into());
+        properties.insert("IsPresent".into(), (false).into());
         assert!(upower_reading(&properties).is_none());
-        properties.insert("IsPresent", true);
-        properties.insert("Model", "Mouse");
-        properties.insert("Vendor", "Other vendor");
+        properties.insert("IsPresent".into(), (true).into());
+        properties.insert("Model".into(), Str::from("Mouse").into());
+        properties.insert("Vendor".into(), Str::from("Other vendor").into());
         assert_eq!(upower_reading(&properties).unwrap().percent, 50);
         assert_eq!(percentage(-1.0), None);
         assert_eq!(percentage(f64::NAN), None);
@@ -223,19 +221,19 @@ mod tests {
 
     #[test]
     fn bluez_uses_the_battery_of_connected_mice() {
-        let device = VariantDict::new(None);
-        let battery = VariantDict::new(None);
-        device.insert("Connected", true);
-        device.insert("Appearance", 0x03c2_u16);
-        battery.insert("Percentage", 73_u8);
+        let mut device = Properties::new();
+        let mut battery = Properties::new();
+        device.insert("Connected".into(), (true).into());
+        device.insert("Appearance".into(), (0x03c2_u16).into());
+        battery.insert("Percentage".into(), (73_u8).into());
         let reading = bluez_reading(&device, &battery).unwrap();
         assert_eq!((reading.percent, reading.charging), (73, None));
-        device.insert("Appearance", 0x03c1_u16);
+        device.insert("Appearance".into(), (0x03c1_u16).into());
         assert!(bluez_reading(&device, &battery).is_none());
-        device.insert("Appearance", 0_u16);
-        device.insert("Class", 0x0580_u32);
+        device.insert("Appearance".into(), (0_u16).into());
+        device.insert("Class".into(), (0x0580_u32).into());
         assert!(bluez_reading(&device, &battery).is_some());
-        device.insert("Connected", false);
+        device.insert("Connected".into(), (false).into());
         assert!(bluez_reading(&device, &battery).is_none());
     }
 }

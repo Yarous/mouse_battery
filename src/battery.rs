@@ -24,7 +24,7 @@ impl Reading {
 }
 
 pub fn read() -> Result<Reading> {
-    match dbus::upower().or_else(dbus::bluez).or_else(dbus::openrazer) {
+    match dbus::system().or_else(dbus::openrazer) {
         Some(reading) => Ok(reading),
         None => hid::read(),
     }
