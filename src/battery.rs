@@ -1,9 +1,9 @@
 mod dbus;
 mod hid;
 
-use std::error::Error;
+use crate::Result;
 
-pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
+pub use hid::{udev_rules, usb_devices};
 
 #[derive(PartialEq, Eq)]
 pub struct Reading {
@@ -28,12 +28,4 @@ pub fn read() -> Result<Reading> {
         Some(reading) => Ok(reading),
         None => hid::read(),
     }
-}
-
-pub fn udev_rules() {
-    print!("{}", hid::udev_rules());
-}
-
-pub fn list_usb() {
-    hid::list_usb();
 }

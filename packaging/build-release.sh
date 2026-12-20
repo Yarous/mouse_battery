@@ -2,6 +2,7 @@
 set -eu
 
 cd "$(dirname "$0")/.."
+umask 022
 version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml)
 [ -n "$version" ] || exit 1
 if [ "$#" -gt 0 ] && [ "$1" != "v$version" ]; then
@@ -9,6 +10,7 @@ if [ "$#" -gt 0 ] && [ "$1" != "v$version" ]; then
     exit 1
 fi
 out=target/distribution
+target_dir=${CARGO_TARGET_DIR:-target}
 mkdir -p "$out"
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
@@ -18,8 +20,8 @@ install -m 0644 LICENSE 70-mouse-battery.rules "$stage"
 for arch in x86_64 aarch64; do
     case "$arch" in x86_64) deb_arch=amd64 ;; aarch64) deb_arch=arm64 ;; esac
     target="$arch-unknown-linux-musl"
-    RUSTFLAGS="${RUSTFLAGS:-} -C linker=rust-lld" cargo build --release --locked --target "$target"
-    binary="target/$target/release/mouse-battery"
+    RUSTFLAGS="${RUSTFLAGS:-} -C linker=rust-lld" cargo build --release --locked --target "$target" --target-dir "$target_dir"
+    binary="$target_dir/$target/release/mouse-battery"
 
     install -m 0755 "$binary" "$stage/mouse-battery"
     tar -czf "$out/mouse-battery-$arch-linux.tar.gz" -C "$stage" mouse-battery LICENSE 70-mouse-battery.rules

@@ -10,12 +10,12 @@ The GitHub release installer supports x86-64 and ARM64 on Linux, including glibc
 curl -fsSL https://github.com/Yarous/mouse_battery/releases/latest/download/install.sh | sh
 ```
 
-You can also download and review `install.sh` from [Releases](https://github.com/Yarous/mouse_battery/releases), then run `sh install.sh`. Pass `--version v0.4.0` to select a release. For an unattended install, pass `--no-panel --no-udev`, then run `mouse-battery --setup` during your desktop session.
+You can also download and review `install.sh` from [Releases](https://github.com/Yarous/mouse_battery/releases), then run `sh install.sh`. Pass `--version v0.4.1` to select a release. For an unattended install, pass `--no-panel --no-udev`, then run `mouse-battery --setup` during your desktop session.
 
 **Debian and Ubuntu.** Download the `.deb` for your architecture from Releases, install it, and run setup as your desktop user. Reconnect a USB receiver or cable if you need direct USB readings.
 
 ```sh
-sudo apt install ./mouse-battery_0.4.0_amd64.deb
+sudo apt install ./mouse-battery_0.4.1_amd64.deb
 mouse-battery --setup
 ```
 
@@ -25,15 +25,17 @@ mouse-battery --setup
 
 | Panel | What setup does |
 | --- | --- |
-| KDE Plasma and other StatusNotifier trays | Adds a tray item with percentage and tooltip. The setup can start it and enable desktop autostart. |
-| GNOME | Uses the same tray item through the [AppIndicator extension](https://github.com/ubuntu/gnome-shell-extension-appindicator). |
+| KDE Plasma and other StatusNotifier trays | Adds a tray icon with the percentage in its tooltip and menu. The setup can start it and enable desktop autostart. |
+| GNOME | Shows the percentage as text beside the icon through the [AppIndicator extension](https://github.com/ubuntu/gnome-shell-extension-appindicator). |
 | Waybar and Polybar | Offers the detected config or a path you enter. Select the bar and its left, center or right section. |
 | Swaybar and i3bar | Finds existing local `status_command` entries. Add the mouse on the left or right end of the status line while preserving existing blocks. |
 | Eww and Quickshell | Creates a widget alongside the chosen panel file. Set its position in your layout or use a placement marker. |
 | Ironbar | Provides a script module to paste into the start, center or end section. |
 | Other panels | Use `--text`, `--json` or `--watch` to build a custom widget. |
 
-Run `mouse-battery --setup` to set up another panel or change the selected section. The setup prioritizes panels that are running and looks for custom config paths passed to the panel process. It asks before writing and prints the path to a backup next to the edited file. For configs that inherit the relevant layout from another file, choose the file that defines the layout or use the snippet shown by setup.
+Run `mouse-battery --setup` to set up another panel or change the selected section. Setup lists running panels first and looks for custom config paths passed to each process. It asks before writing and saves a backup next to each file it changes. Repeating the same setup leaves an unchanged config alone.
+
+If your panel inherits its layout, select the file that defines the module list. When setup encounters conflicting settings or cannot safely edit an expression, it shows a snippet for manual placement.
 
 For **Eww**, add `;; mouse-battery: widget` on its own line inside the desired container. For **Quickshell**, add `// mouse-battery: widget` in the QML layout. Select that file in setup, and the installer replaces the marker with the corresponding widget. Alternatively add `(mouse-battery)` with `(include "./mouse-battery.yuck")` in Eww or `MouseBattery {}` in Quickshell after creating the component with setup.
 
@@ -50,11 +52,13 @@ mouse-battery --once    # prints the percentage or reports a read error
 mouse-battery --text    # one label for a status bar
 mouse-battery --json    # one JSON status object
 mouse-battery --watch   # a JSON object per line, refreshed every 5 seconds
+mouse-battery --waybar  # one JSON object with an escaped tooltip
+mouse-battery --list-usb # supported USB IDs and model names
 ```
 
 The JSON includes `available`, `percent`, `charging`, `model`, `text`, `tooltip`, and `class`. For an unavailable reading, `available` is false and the percentage, model and charging state are null. The status commands still succeed so that a sleeping mouse can recover on the next poll.
 
-For a custom Swaybar or i3bar config, use `mouse-battery --i3bar` to supply the whole status line. To append a battery block to an existing command, set `status_command mouse-battery --i3bar-wrap right 'i3status'` and replace `i3status` with your original command. Use the executable's full path if the compositor's PATH omits the install directory.
+For a custom Swaybar or i3bar config, use `mouse-battery --i3bar` to supply the whole status line. To append a battery block to an existing command, set `status_command mouse-battery --i3bar-wrap right 'i3status'` and replace `i3status` with your original command. After the first update, the wrapper refreshes the battery even if that command stays quiet. Use the executable's full path if the compositor's PATH omits the install directory.
 
 ### Upgrade or remove
 
@@ -66,7 +70,7 @@ To remove the app, remove the Mouse Battery entry from your panel or restore the
 
 If [UPower](https://upower.freedesktop.org/docs/Device.html) reports a mouse's battery percentage, the indicator can display it. It can also read connected Bluetooth mice through [BlueZ](https://github.com/bluez/bluez/blob/master/doc/org.bluez.Battery.rst) and supported Razer models through [OpenRazer](https://openrazer.github.io/).
 
-One mouse appears in the panel. The indicator takes the first available level from UPower, BlueZ, OpenRazer or direct USB, in that order. Those system services discover their own devices. Their coverage depends on the installed driver and the way the mouse is connected.
+One mouse appears in the panel. The indicator takes the first available level from UPower, BlueZ, OpenRazer or direct USB, in that order. It queries BlueZ only when the Bluetooth daemon is running. Service coverage depends on the installed driver and the way the mouse is connected.
 
 ### Direct USB models
 
@@ -368,6 +372,20 @@ The Viper V3 Pro was tested on Ubuntu. The other entries come from upstream driv
 The USB readers use battery commands documented by [OpenRazer](https://github.com/openrazer/openrazer/blob/master/driver/razermouse_driver.c), [Solaar](https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/hidpp20.py), [Rivalcfg](https://github.com/flozz/rivalcfg/tree/master/rivalcfg/devices), [HaloBattery](https://github.com/HeyOkay/HaloBattery/blob/main/docs/protocols.md) and [BatteryHub](https://github.com/ferloom/Wireless-Device-Battery-Monitor). See also the reports for [Dark Project ME5 Pro](https://github.com/Nuitfanee/ClickSync/issues/13) and [IO Aurora](https://github.com/HeyOkay/HaloBattery/issues/493), the [Attack Shark R5 Ultra bridge](https://github.com/maxboeer/attackshark-battery-bridge), [mousebatt](https://github.com/ryanlewis/mousebatt) for VAXEE, and [vole](https://github.com/johanneszab/vole) and [xm2we-linux](https://github.com/okms/xm2we-linux) for Endgame Gear.
 
 OpenRazer's reports for the [Basilisk V4 Pro](https://github.com/openrazer/openrazer/pull/2975), [Basilisk V4 HyperSpeed](https://github.com/openrazer/openrazer/pull/2959) and [Naga V3 Pro](https://github.com/openrazer/openrazer/pull/2945) give the USB interfaces for those models. The [G-Wolves web driver](https://mouse.xyz/Config/env-models.json) lists the cable and receiver IDs. The [Linux HID++ driver](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-logitech-hidpp.c) and [OpenLogi's receiver notes](https://github.com/AprilNEA/OpenLogi/issues/512) cover additional Logitech models.
+
+## Development
+
+Run the checks from the repository root on Linux with Rust 1.88 or newer.
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --release --locked
+sh packaging/test-install.sh
+```
+
+The D-Bus integration test starts a private bus with simulated UPower and BlueZ devices. It skips this check if `dbus-daemon` is missing. The installer test uses a temporary directory and a local release archive. It leaves desktop settings and udev rules untouched.
 
 ## License
 

@@ -1,5 +1,5 @@
 use super::shell_quote;
-use crate::battery;
+use crate::Result;
 
 pub const EWW_FILE: &str = "mouse-battery.yuck";
 pub const QML_FILE: &str = "MouseBattery.qml";
@@ -27,11 +27,7 @@ pub fn qml(binary: &str) -> String {
     include_str!("MouseBattery.qml").replace("@MOUSE_BATTERY_COMMAND@", &binary.to_string())
 }
 
-pub fn insert_at_marker(
-    source: &str,
-    marker: &str,
-    widget: &str,
-) -> battery::Result<Option<String>> {
+pub fn insert_at_marker(source: &str, marker: &str, widget: &str) -> Result<Option<String>> {
     let mut matches = source
         .split_inclusive('\n')
         .filter(|line| line.trim() == marker);

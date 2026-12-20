@@ -1,8 +1,9 @@
 use std::{collections::HashMap, time::Duration};
 
 use zbus::{
-    blocking::{Connection, Proxy, connection::Builder, fdo::ObjectManagerProxy},
-    proxy::CacheProperties,
+    blocking::{Connection, Proxy, connection::Builder},
+    fdo::ManagedObjects,
+    proxy::{CacheProperties, MethodFlags},
     zvariant::{OwnedObjectPath, OwnedValue},
 };
 
@@ -123,18 +124,22 @@ fn upower_reading(properties: &Properties) -> Option<Reading> {
 }
 
 fn bluez(bus: &Connection) -> Option<Reading> {
-    let devices = ObjectManagerProxy::new(bus, BLUEZ, "/")
-        .ok()?
-        .get_managed_objects()
-        .ok()?;
-    let mut devices: Vec<_> = devices.into_iter().collect();
-    devices.sort_unstable_by(|(left, _), (right, _)| left.as_str().cmp(right.as_str()));
-    devices.iter().find_map(|(_, interfaces)| {
-        bluez_reading(
-            interfaces.get("org.bluez.Device1")?,
-            interfaces.get("org.bluez.Battery1")?,
-        )
-    })
+    // A connected mouse already requires a running BlueZ daemon. Trying to
+    // start it on machines without Bluetooth can delay every USB poll.
+    let devices: ManagedObjects = proxy(bus, BLUEZ, "/", "org.freedesktop.DBus.ObjectManager")?
+        .call_with_flags("GetManagedObjects", MethodFlags::NoAutoStart.into(), &())
+        .ok()??;
+    devices
+        .iter()
+        .filter_map(|(path, interfaces)| {
+            let reading = bluez_reading(
+                interfaces.get("org.bluez.Device1")?,
+                interfaces.get("org.bluez.Battery1")?,
+            )?;
+            Some((path.as_str(), reading))
+        })
+        .min_by_key(|(path, _)| *path)
+        .map(|(_, reading)| reading)
 }
 
 fn bluez_reading(device: &Properties, battery: &Properties) -> Option<Reading> {

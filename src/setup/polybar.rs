@@ -1,5 +1,5 @@
 use super::{Position, shell_quote};
-use crate::battery;
+use crate::Result;
 
 const MODULE: &str = "mouse-battery";
 const GROUPS: [&str; 3] = ["modules-left", "modules-center", "modules-right"];
@@ -7,10 +7,11 @@ const GROUPS: [&str; 3] = ["modules-left", "modules-center", "modules-right"];
 pub struct Config<'a> {
     lines: Vec<&'a str>,
     bars: Vec<(&'a str, usize, usize)>,
+    module_exec: Option<usize>,
 }
 
 impl<'a> Config<'a> {
-    pub fn parse(source: &'a str) -> battery::Result<Self> {
+    pub fn parse(source: &'a str) -> Result<Self> {
         let lines: Vec<_> = source.split_inclusive('\n').collect();
         let sections: Vec<_> = lines
             .iter()
@@ -20,20 +21,37 @@ impl<'a> Config<'a> {
                 Some((line, name))
             })
             .collect();
-        let bars: Vec<_> = sections
-            .iter()
-            .enumerate()
-            .filter_map(|(index, &(line, name))| {
-                let end = sections
-                    .get(index + 1)
-                    .map_or(lines.len(), |(line, _)| *line);
-                Some((name.strip_prefix("bar/")?, line + 1, end))
-            })
-            .collect();
+        let mut bars = Vec::new();
+        let mut module_exec = None;
+        for (index, &(line, name)) in sections.iter().enumerate() {
+            let end = sections
+                .get(index + 1)
+                .map_or(lines.len(), |(line, _)| *line);
+            if let Some(name) = name.strip_prefix("bar/") {
+                bars.push((name, line + 1, end));
+            } else if name.strip_prefix("module/") == Some(MODULE) {
+                if module_exec.is_some() {
+                    return Err("More than one [module/mouse-battery] section was found.".into());
+                }
+                let mut commands = (line + 1..end)
+                    .filter(|&i| setting(lines[i]).is_some_and(|(key, _)| key == "exec"));
+                module_exec = commands.next();
+                if module_exec.is_none() || commands.next().is_some() {
+                    return Err(
+                        "The existing Polybar mouse-battery section needs a single exec setting."
+                            .into(),
+                    );
+                }
+            }
+        }
         if bars.is_empty() {
             return Err("No [bar/...] section found in this Polybar file.".into());
         }
-        Ok(Self { lines, bars })
+        Ok(Self {
+            lines,
+            bars,
+            module_exec,
+        })
     }
 
     pub fn labels(&self) -> Vec<String> {
@@ -43,7 +61,7 @@ impl<'a> Config<'a> {
             .collect()
     }
 
-    pub fn edit(&self, index: usize, position: Position, binary: &str) -> battery::Result<String> {
+    pub fn edit(&self, index: usize, position: Position, binary: &str) -> Result<String> {
         let (name, start, end) = self.bars[index];
         let target = GROUPS[position as usize];
         let mut result: Vec<String> = self.lines.iter().map(|line| (*line).into()).collect();
@@ -64,18 +82,14 @@ impl<'a> Config<'a> {
             if !GROUPS.contains(&key) {
                 continue;
             }
-            if value.contains('$')
-                || value.contains('\\')
-                || value.contains(';')
-                || value.contains('#')
-            {
-                if key == target {
-                    return Err(format!("Bar {name} uses a reference or inline syntax in {target}. Add the module beside the actual list.").into());
+            if value.contains(['$', '\\', ';', '#', '"', '\'']) {
+                if key == target || value.contains(MODULE) {
+                    return Err(format!("Bar {name} uses a reference or inline syntax in {key}. Add the module beside the actual list.").into());
                 }
                 continue;
             }
             let mut modules: Vec<_> = value.split_whitespace().collect();
-            let present = modules.contains(&MODULE);
+            let original_len = modules.len();
             let mut seen = false;
             modules.retain(|module| {
                 if *module != MODULE {
@@ -90,22 +104,22 @@ impl<'a> Config<'a> {
                     return Err(format!("Bar {name} defines {target} more than once.").into());
                 }
                 target_seen = true;
-                if !present {
+                if !seen {
                     modules.push(MODULE);
                 }
             }
-            if present || key == target {
-                let (leading, _) = self.lines[line].split_once('=').unwrap();
-                let eol = if self.lines[line].ends_with('\n') {
-                    newline
-                } else {
-                    ""
-                };
-                *text = format!("{leading}= {}{eol}", modules.join(" "));
+            if original_len != modules.len() {
+                update_setting(text, &modules.join(" "));
             }
         }
         if !target_seen && inherits {
             return Err(format!("Bar {name} can inherit {target}. Add the module in the file that defines that list.").into());
+        }
+        if let Some(line) = self.module_exec {
+            update_setting(
+                &mut result[line],
+                &format!("{} --text", shell_quote(binary)),
+            );
         }
         if !target_seen {
             result.insert(start, format!("{target} = {MODULE}{newline}"));
@@ -114,25 +128,8 @@ impl<'a> Config<'a> {
             }
         }
 
-        let module_header = format!("[module/{MODULE}]");
-        if let Some(index) = self
-            .lines
-            .iter()
-            .position(|line| line.trim() == module_header)
-        {
-            let shift = usize::from(!target_seen && start <= index);
-            let section = result[index + shift + 1..]
-                .iter_mut()
-                .take_while(|line| !line.trim_start().starts_with('['));
-            for line in section {
-                if setting(line).is_some_and(|(key, _)| key == "exec") {
-                    *line = format!("exec = {} --text{newline}", shell_quote(binary));
-                    return Ok(result.concat());
-                }
-            }
-            return Err(
-                "Existing Polybar mouse-battery section has no editable exec setting.".into(),
-            );
+        if self.module_exec.is_some() {
+            return Ok(result.concat());
         }
         Ok(format!(
             "{}{newline}{newline}{}",
@@ -140,6 +137,13 @@ impl<'a> Config<'a> {
             snippet(binary).replace('\n', newline)
         ))
     }
+}
+
+fn update_setting(line: &mut String, value: &str) {
+    let (_, rest) = line.split_once('=').expect("already parsed as a setting");
+    let start = line.len() - rest.trim_start_matches([' ', '\t']).len();
+    let end = line.trim_end().len().max(start);
+    line.replace_range(start..end, value);
 }
 
 fn setting(line: &str) -> Option<(&str, &str)> {
@@ -161,6 +165,44 @@ pub fn snippet(binary: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn updates_a_single_existing_section_without_reformatting_other_lines() {
+        let original = "[bar/main]\r\n[module/mouse-battery] ; widget\r\n  exec=old";
+        let edited = Config::parse(original)
+            .unwrap()
+            .edit(0, Position::Center, "/tmp/a")
+            .unwrap();
+        assert_eq!(
+            edited,
+            "[bar/main]\r\nmodules-center = mouse-battery\r\n[module/mouse-battery] ; widget\r\n  exec='/tmp/a' --text"
+        );
+        assert_eq!(
+            edited,
+            Config::parse(&edited)
+                .unwrap()
+                .edit(0, Position::Center, "/tmp/a")
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn rejects_ambiguous_module_definitions_and_unsafe_moves() {
+        for module in [
+            "[module/mouse-battery]\nexec=a\nexec=b",
+            "[module/mouse-battery]\nexec=a\n[module/mouse-battery]\nexec=b",
+            "[module/mouse-battery]\n[module/other]\nexec=b",
+        ] {
+            assert!(Config::parse(&format!("[bar/main]\n{module}")).is_err());
+        }
+        let source = "[bar/main]\nmodules-left = mouse-battery ${other.modules}";
+        assert!(
+            Config::parse(source)
+                .unwrap()
+                .edit(0, Position::Right, "a")
+                .is_err()
+        );
+    }
 
     #[test]
     fn moves_a_module_in_only_the_selected_bar() {

@@ -3,7 +3,13 @@ mod battery;
 mod setup;
 mod tray;
 
-use std::{env, io, process::ExitCode};
+use std::{
+    env,
+    io::{self, Write},
+    process::ExitCode,
+};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -21,15 +27,25 @@ Usage: mouse-battery [OPTION]
   --setup                 Set up or change your panel integration
   --list-usb              List direct USB device IDs
   --udev-rules            Print Linux USB access rules
-  --version               Print the version";
+  --version, -V           Print the version
+  --help, -h              Show this help";
 
-fn main() -> ExitCode {
-    let args: Vec<_> = env::args().skip(1).collect();
-    let result = match args.as_slice() {
+fn run() -> Result<()> {
+    let args = env::args_os()
+        .skip(1)
+        .map(|arg| {
+            arg.into_string()
+                .map_err(|_| "Arguments must be valid UTF-8.")
+        })
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    match args.as_slice() {
         [] => tray::run(),
         [arg] => match arg.as_str() {
             "--tray" => tray::run(),
-            "--once" => battery::read().map(|reading| println!("{}%", reading.percent)),
+            "--once" => {
+                writeln!(io::stdout(), "{}%", battery::read()?.percent)?;
+                Ok(())
+            }
             "--text" => bar::once(bar::Format::Text),
             "--json" => bar::once(bar::Format::Json),
             "--waybar" => bar::once(bar::Format::Waybar),
@@ -37,28 +53,33 @@ fn main() -> ExitCode {
             "--i3bar" => bar::watch(bar::Format::I3),
             "--setup" => setup::run(),
             "--udev-rules" => {
-                battery::udev_rules();
+                write!(io::stdout(), "{}", battery::udev_rules())?;
                 Ok(())
             }
             "--list-usb" => {
-                battery::list_usb();
+                let mut out = io::stdout().lock();
+                for (vendor, product, name) in battery::usb_devices() {
+                    writeln!(out, "{vendor:04x}:{product:04x}\t{name}")?;
+                }
                 Ok(())
             }
             "--help" | "-h" => {
-                println!("{HELP}");
+                writeln!(io::stdout(), "{HELP}")?;
                 Ok(())
             }
             "--version" | "-V" => {
-                println!("mouse-battery {}", env!("CARGO_PKG_VERSION"));
+                writeln!(io::stdout(), "mouse-battery {}", env!("CARGO_PKG_VERSION"))?;
                 Ok(())
             }
             _ => Err(format!("Unknown option: {arg}. See mouse-battery --help.").into()),
         },
         [flag, side, command] if flag == "--i3bar-wrap" => bar::wrap_i3bar(side, command),
         _ => Err("Invalid arguments. See mouse-battery --help.".into()),
-    };
+    }
+}
 
-    if let Err(error) = result {
+fn main() -> ExitCode {
+    if let Err(error) = run() {
         if error
             .downcast_ref::<io::Error>()
             .is_some_and(|error| error.kind() == io::ErrorKind::BrokenPipe)

@@ -1,3 +1,4 @@
+mod files;
 mod i3;
 mod polybar;
 mod waybar;
@@ -11,9 +12,9 @@ use std::{
     process::{Command, Stdio},
 };
 
-use tempfile::{Builder, NamedTempFile};
+use files::{apply_edit, write_managed};
 
-use crate::battery;
+use crate::Result;
 
 #[derive(Clone, Copy)]
 enum Position {
@@ -218,7 +219,7 @@ struct Session {
 }
 
 impl Session {
-    fn new() -> battery::Result<Self> {
+    fn new() -> Result<Self> {
         let home: PathBuf = env::var_os("HOME").ok_or("HOME is not set.")?.into();
         let config = env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
@@ -258,7 +259,7 @@ impl Session {
 struct Console(Box<dyn BufRead>);
 
 impl Console {
-    fn open() -> battery::Result<Self> {
+    fn open() -> Result<Self> {
         if io::stdin().is_terminal() {
             return Ok(Self(Box::new(io::stdin().lock())));
         }
@@ -313,7 +314,7 @@ impl Console {
     }
 }
 
-pub fn run() -> battery::Result<()> {
+pub fn run() -> Result<()> {
     let mut console = Console::open()?;
     let tray_available = tray_host_available();
     let session = Session::new()?;
@@ -383,11 +384,7 @@ fn on_path(program: &str) -> bool {
     })
 }
 
-fn config_path(
-    session: &Session,
-    console: &mut Console,
-    panel: Panel,
-) -> battery::Result<Option<PathBuf>> {
+fn config_path(session: &Session, console: &mut Console, panel: Panel) -> Result<Option<PathBuf>> {
     let candidates = session.candidates(panel);
     let mut options: Vec<_> = candidates
         .iter()
@@ -449,7 +446,7 @@ fn position(console: &mut Console, center: bool) -> io::Result<Option<Position>>
         .map(|index| sides[index]))
 }
 
-fn configure_bar(session: &Session, console: &mut Console, panel: Panel) -> battery::Result<()> {
+fn configure_bar(session: &Session, console: &mut Console, panel: Panel) -> Result<()> {
     let Some(path) = config_path(session, console, panel)? else {
         return Ok(());
     };
@@ -554,7 +551,7 @@ fn configure_waybar(
     session: &Session,
     console: &mut Console,
     source: &str,
-) -> battery::Result<Option<String>> {
+) -> Result<Option<String>> {
     let config = waybar::Config::parse(source)?;
     let mut labels = config.labels();
     let count = labels.len();
@@ -577,7 +574,7 @@ fn configure_polybar(
     session: &Session,
     console: &mut Console,
     source: &str,
-) -> battery::Result<Option<String>> {
+) -> Result<Option<String>> {
     let config = polybar::Config::parse(source)?;
     let labels = config.labels();
     let selected = if labels.len() == 1 {
@@ -593,11 +590,7 @@ fn configure_polybar(
         .transpose()
 }
 
-fn configure_i3(
-    session: &Session,
-    console: &mut Console,
-    source: &str,
-) -> battery::Result<Option<String>> {
+fn configure_i3(session: &Session, console: &mut Console, source: &str) -> Result<Option<String>> {
     let config = i3::Config::parse(source);
     let labels = config.labels();
     let selected = match labels.len() {
@@ -623,7 +616,7 @@ fn configure_widget(
     panel: Panel,
     path: &Path,
     original: &str,
-) -> battery::Result<()> {
+) -> Result<()> {
     let (file, marker, usage, contents, managed) = if panel == Panel::Eww {
         (
             widgets::EWW_FILE,
@@ -648,20 +641,22 @@ fn configure_widget(
         );
     }
 
-    let marked = widgets::insert_at_marker(original, marker, usage)?;
-    let can_place = marked.is_some();
-    let updated = marked.map(|mut contents| {
-        if panel == Panel::Eww
-            && !original
-                .lines()
-                .any(|line| line.trim() == widgets::EWW_INCLUDE)
-        {
-            contents = format!("{}\n{contents}", widgets::EWW_INCLUDE);
+    let has_line = |text: &str| original.lines().any(|line| line.trim() == text);
+    let needs_include = panel == Panel::Eww && !has_line(widgets::EWW_INCLUDE);
+    let updated = widgets::insert_at_marker(original, marker, usage)?.map(|contents| {
+        if needs_include {
+            let newline = if original.contains("\r\n") {
+                "\r\n"
+            } else {
+                "\n"
+            };
+            format!("{}{newline}{contents}", widgets::EWW_INCLUDE)
+        } else {
+            contents
         }
-        contents
     });
     println!("Widget file: {}", target.display());
-    if can_place {
+    if updated.is_some() {
         println!("Placement: the marker in {}", path.display());
     }
     if !console.confirm("Continue with this setup?")? {
@@ -679,10 +674,14 @@ fn configure_widget(
             );
         }
     } else {
-        println!(
-            "Add {usage} where you want the widget to appear, or put this marker on its own line and rerun setup:\n  {marker}"
-        );
-        if panel == Panel::Eww {
+        if has_line(usage) {
+            println!("{} already contains {usage}.", path.display());
+        } else {
+            println!(
+                "Add {usage} where you want the widget to appear, or put this marker on its own line and rerun setup:\n  {marker}"
+            );
+        }
+        if needs_include {
             println!(
                 "Add {} at the top of that Yuck file, then reload Eww.",
                 widgets::EWW_INCLUDE
@@ -692,12 +691,7 @@ fn configure_widget(
     Ok(())
 }
 
-fn confirm_edit(
-    console: &mut Console,
-    path: &Path,
-    before: &str,
-    after: &str,
-) -> battery::Result<bool> {
+fn confirm_edit(console: &mut Console, path: &Path, before: &str, after: &str) -> Result<bool> {
     if before == after {
         println!("Already configured in {}.", path.display());
         return Ok(false);
@@ -711,65 +705,6 @@ fn confirm_edit(
         return Ok(true);
     }
     Ok(false)
-}
-
-fn apply_edit(path: &Path, before: &str, after: &str) -> battery::Result<()> {
-    let parent = path
-        .parent()
-        .ok_or("The config file must have a parent directory.")?;
-    if fs::read_to_string(path)? != before {
-        return Err(
-            "The config changed during setup. Run setup again to use the latest version.".into(),
-        );
-    }
-    let mut backup = Builder::new()
-        .prefix(".mouse-battery-")
-        .suffix(".bak")
-        .tempfile_in(parent)?;
-    backup.write_all(before.as_bytes())?;
-    backup.as_file().sync_all()?;
-    let (_, backup_path) = backup.keep()?;
-    println!("Backup: {}", backup_path.display());
-    let mut file = NamedTempFile::new_in(parent)?;
-    file.as_file()
-        .set_permissions(fs::metadata(path)?.permissions())?;
-    file.write_all(after.as_bytes())?;
-    file.as_file().sync_all()?;
-    if fs::read_to_string(path)? != before {
-        return Err("The config changed during setup. The newer file was kept.".into());
-    }
-    file.persist(path)?;
-    println!("Updated {}.", path.display());
-    Ok(())
-}
-
-fn write_managed(path: &Path, contents: &str, header: &str) -> battery::Result<()> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_file() => {
-            let previous = fs::read_to_string(path)?;
-            if previous == contents {
-                return Ok(());
-            }
-            if !previous.starts_with(header) {
-                return Err(format!(
-                    "{} already exists. Move it before running setup.",
-                    path.display()
-                )
-                .into());
-            }
-            return apply_edit(path, &previous, contents);
-        }
-        Ok(_) => return Err(format!("{} is not a regular file.", path.display()).into()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
-    }
-    let parent = path.parent().ok_or("Missing component directory.")?;
-    let mut temporary = NamedTempFile::new_in(parent)?;
-    temporary.write_all(contents.as_bytes())?;
-    temporary.as_file().sync_all()?;
-    temporary.persist_noclobber(path)?;
-    println!("Created {}.", path.display());
-    Ok(())
 }
 
 fn tray_host_available() -> bool {
@@ -791,7 +726,7 @@ fn tray_host_available() -> bool {
     watcher().unwrap_or(false)
 }
 
-fn tray(session: &Session, console: &mut Console, watcher: bool) -> battery::Result<()> {
+fn tray(session: &Session, console: &mut Console, watcher: bool) -> Result<()> {
     if !watcher {
         println!(
             "No StatusNotifier tray host was detected. On GNOME, enable an AppIndicator extension. On KDE Plasma, enable the System Tray widget."

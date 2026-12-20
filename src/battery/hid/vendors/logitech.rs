@@ -7,8 +7,9 @@ use super::{Charge, Result, input};
 const NAME: u16 = 0x0005;
 const UNIFIED_BATTERY: u16 = 0x1004;
 const BATTERY_STATUS: u16 = 0x1000;
-
 const BATTERY_VOLTAGE: u16 = 0x1001;
+const SHORT_REPORT: usize = 7;
+const LONG_REPORT: usize = 20;
 
 #[derive(Clone, Copy)]
 pub(super) enum Connection {
@@ -100,11 +101,7 @@ impl Link<'_> {
                 continue;
             };
             let data = self.request(slot, feature, command, &[])?;
-            let reading = data.as_deref().and_then(if id == BATTERY_VOLTAGE {
-                parse_voltage
-            } else {
-                parse_battery
-            });
+            let reading = data.as_deref().and_then(|data| parse_battery(id, data));
             if let Some(reading) = reading {
                 let name = name_feature.and_then(|feature| self.name(slot, feature).ok().flatten());
                 return Ok(Some((name, reading)));
@@ -198,49 +195,75 @@ impl Link<'_> {
     }
 
     fn exchange(&self, slot: u8, index: u8, selector: u8, args: &[u8]) -> Result<Option<Vec<u8>>> {
-        let mut frame = [0; 20];
+        let mut frame = [0; LONG_REPORT];
         frame[..4].copy_from_slice(&[self.report_id, slot, index, selector]);
         frame[4..4 + args.len()].copy_from_slice(args);
         let frame = if self.report_id == 0x10 {
-            &frame[..7]
+            &frame[..SHORT_REPORT]
         } else {
             &frame
         };
         if self.device.write(frame)? != frame.len() {
             return Err("Incomplete HID++ request".into());
         }
-        Ok(input(
-            self.device,
-            Duration::from_millis(180),
-            |reply| match reply {
-                [0x10, addr, 0x8f, feature, op, ..]
-                | [0x10 | 0x11, addr, 0xff, feature, op, ..]
-                    if (*addr, *feature, *op) == (slot, index, selector) =>
-                {
-                    Some(None)
-                }
-                [0x10 | 0x11, addr, feature, op, payload @ ..]
-                    if (*addr, *feature, *op) == (slot, index, selector) =>
-                {
-                    Some(Some(payload.to_vec()))
-                }
-                _ => None,
-            },
-        )?
+        Ok(input(self.device, Duration::from_millis(180), |reply| {
+            parse_reply(frame, reply)
+        })?
         .flatten())
     }
 }
 
-fn parse_battery(data: &[u8]) -> Option<Charge> {
-    let [percent @ 1..=100, _, state, ..] = data else {
+// Ignore unrelated frames (None), but stop waiting on a matching error (Some(None)).
+fn parse_reply(request: &[u8], reply: &[u8]) -> Option<Option<Vec<u8>>> {
+    let [_, slot, index, selector, args @ ..] = request else {
         return None;
     };
-    let charging = match state {
-        0 | 3 => Some(false),
-        1 | 2 | 4 => Some(true),
+    if !matches!(
+        (*reply.first()?, reply.len()),
+        (0x10, SHORT_REPORT..) | (0x11, LONG_REPORT..)
+    ) {
+        return None;
+    }
+    match reply {
+        [0x10, addr, 0x8f, feature, op, ..] | [_, addr, 0xff, feature, op, ..]
+            if (addr, feature, op) == (slot, index, selector) =>
+        {
+            Some(None)
+        }
+        [_, addr, feature, op, payload @ ..] if (addr, feature, op) == (slot, index, selector) => {
+            // Receiver register 0xb5 echoes the pairing slot or name subaddress.
+            if (*slot, *index, *selector) == (0xff, 0x83, 0xb5) && payload.first() != args.first() {
+                return None;
+            }
+            Some(Some(payload.to_vec()))
+        }
+        _ => None,
+    }
+}
+
+fn parse_battery(feature: u16, data: &[u8]) -> Option<Charge> {
+    if feature == BATTERY_VOLTAGE {
+        return parse_voltage(data);
+    }
+    let [percent @ 0..=100, _, state, ..] = *data else {
+        return None;
+    };
+    // Feature 0x1000 can report an unknown capacity even when charging is complete.
+    if feature == BATTERY_STATUS && state == 3 {
+        return Some((100, Some(false)));
+    }
+    if percent == 0 {
+        return None;
+    }
+    let charging = match (feature, state) {
+        (_, 0 | 3) => Some(false),
+        (_, 1 | 2) => Some(true),
+        // State 4 means slow charging for 0x1000 and a charging error for 0x1004.
+        (BATTERY_STATUS, 4) => Some(true),
+        (UNIFIED_BATTERY, 4) | (BATTERY_STATUS, 5..=7) => Some(false),
         _ => None,
     };
-    Some((*percent, charging))
+    Some((percent, charging))
 }
 
 fn parse_codename(data: &[u8]) -> Option<String> {
@@ -251,25 +274,20 @@ fn parse_codename(data: &[u8]) -> Option<String> {
 
 fn parse_register(register: u8, data: &[u8]) -> Option<Charge> {
     match (register, data) {
-        (0x0d, [percent @ 0..=100, _, state, ..]) => {
-            let charging = match state & 0xf0 {
-                0x30 | 0x90 => Some(false),
-                0x50 => Some(true),
-                _ => return None,
-            };
-            Some((*percent, charging))
-        }
+        (0x0d, [0, 0, 0, ..]) => None,
+        // The two high bits encode charging status. The rest belong to battery mileage.
+        (0x0d, [percent @ 0..=100, _, state, ..]) => Some((*percent, Some(state >> 6 == 1))),
         (0x07, [level, state, ..]) => {
             let percent = match level {
-                1 => 5,
-                3 => 20,
-                5 => 50,
+                1 | 2 => 5,
+                3 | 4 => 20,
+                5 | 6 => 50,
                 7 => 90,
                 _ => return None,
             };
             let charging = match state {
-                0 | 0x22 => Some(false),
-                0x21 => Some(true),
+                0 | 0x22 | 0x23 | 0x26 => Some(false),
+                0x21 | 0x24 | 0x25 => Some(true),
                 _ => None,
             };
             Some((percent, charging))
@@ -329,20 +347,78 @@ fn voltage_percent(millivolts: u16) -> u8 {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_battery, parse_register, parse_voltage, report_id};
+    use super::*;
+
+    #[test]
+    fn pairs_legacy_receiver_replies_with_the_requested_slot_and_register() {
+        let request = [0x10, 0xff, 0x83, 0xb5, 0x21, 0, 0];
+        let mut reply = [0; LONG_REPORT];
+        reply[..5].copy_from_slice(&[0x11, 0xff, 0x83, 0xb5, 0x21]);
+        assert_eq!(
+            parse_reply(&request, &reply),
+            Some(Some(reply[4..].to_vec()))
+        );
+        assert_eq!(parse_reply(&request, &reply[..12]), None);
+        reply[4] = 0x20;
+        assert_eq!(parse_reply(&request, &reply), None);
+        reply[4] = 0x41;
+        assert_eq!(parse_reply(&request, &reply), None);
+    }
+
+    #[test]
+    fn ignores_unrelated_hidpp_frames_and_stops_on_matching_errors() {
+        let request = [0x10, 2, 3, 0x1c, 0, 0, 0];
+        let reply = [0x10, 2, 3, 0x1c, 62, 0, 1];
+        assert_eq!(parse_reply(&request, &reply), Some(Some(vec![62, 0, 1])));
+        assert_eq!(parse_reply(&request, &reply[..6]), None);
+        let mut error = [0x10, 1, 0x8f, 3, 0x1c, 1, 0];
+        assert_eq!(parse_reply(&request, &error), None);
+        error[1] = 2;
+        assert_eq!(parse_reply(&request, &error), Some(None));
+        error[2] = 0xff;
+        assert_eq!(parse_reply(&request, &error), Some(None));
+    }
 
     #[test]
     fn only_uses_numeric_hidpp_readings() {
-        assert_eq!(parse_battery(&[62, 2, 1]), Some((62, Some(true))));
-        assert_eq!(parse_battery(&[100, 1, 3]), Some((100, Some(false))));
-        assert_eq!(parse_battery(&[0, 4, 0]), None);
-        assert_eq!(parse_battery(&[255, 0, 0]), None);
+        for feature in [UNIFIED_BATTERY, BATTERY_STATUS] {
+            assert_eq!(parse_battery(feature, &[62, 2, 1]), Some((62, Some(true))));
+            assert_eq!(
+                parse_battery(feature, &[100, 1, 3]),
+                Some((100, Some(false)))
+            );
+            assert_eq!(parse_battery(feature, &[0, 4, 0]), None);
+            assert_eq!(parse_battery(feature, &[255, 0, 0]), None);
+        }
+    }
+
+    #[test]
+    fn decodes_charge_status_by_hidpp_feature() {
+        let data = [62, 0, 4];
+        assert_eq!(
+            parse_battery(UNIFIED_BATTERY, &data),
+            Some((62, Some(false)))
+        );
+        assert_eq!(parse_battery(BATTERY_STATUS, &data), Some((62, Some(true))));
+        assert_eq!(
+            parse_battery(BATTERY_STATUS, &[0, 0, 3]),
+            Some((100, Some(false)))
+        );
+        assert_eq!(parse_battery(UNIFIED_BATTERY, &[0, 0, 3]), None);
     }
 
     #[test]
     fn reads_old_registers_and_estimates_charge_from_voltage() {
         assert_eq!(parse_register(0x0d, &[42, 0, 0x50]), Some((42, Some(true))));
+        assert_eq!(parse_register(0x0d, &[42, 0, 0x7f]), Some((42, Some(true))));
+        assert_eq!(
+            parse_register(0x0d, &[42, 0, 0x08]),
+            Some((42, Some(false)))
+        );
+        assert_eq!(parse_register(0x0d, &[0, 0, 0]), None);
         assert_eq!(parse_register(0x07, &[3, 0]), Some((20, Some(false))));
+        assert_eq!(parse_register(0x07, &[4, 0x24]), Some((20, Some(true))));
+        assert_eq!(parse_register(0x07, &[6, 0x25]), Some((50, Some(true))));
         assert_eq!(parse_register(0x07, &[0, 0x21]), None);
         assert_eq!(parse_voltage(&[0x0e, 0xe3, 0x80]), Some((50, Some(true))));
         assert_eq!(parse_voltage(&[0x10, 0x40, 0x81]), Some((100, Some(false))));

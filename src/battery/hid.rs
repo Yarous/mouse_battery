@@ -11,7 +11,7 @@ pub(super) fn read() -> Result<Reading> {
     vendors::read(&api).unwrap_or_else(|| Err("No mouse is reporting battery data".into()))
 }
 
-pub(super) fn udev_rules() -> String {
+pub fn udev_rules() -> String {
     let mut rules = String::from("# Mouse Battery USB access for the active desktop user.\n");
     vendors::append_rules(&mut rules);
     rules
@@ -34,10 +34,8 @@ fn append_rule(rules: &mut String, vendor: u16, products: &[u16], interface: Opt
     .unwrap();
 }
 
-pub(super) fn list_usb() {
-    for (vendor, product, name) in vendors::usb_devices() {
-        println!("{vendor:04x}:{product:04x}\t{name}");
-    }
+pub fn usb_devices() -> impl Iterator<Item = (u16, u16, &'static str)> {
+    vendors::usb_devices()
 }
 
 #[cfg(test)]
@@ -73,7 +71,7 @@ mod tests {
             }
         }
 
-        let mut supported: Vec<_> = vendors::usb_devices()
+        let mut supported: Vec<_> = usb_devices()
             .map(|(vendor, product, _)| format!("{vendor:04x}:{product:04x}"))
             .collect();
         supported.sort_unstable();

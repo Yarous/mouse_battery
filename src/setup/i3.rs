@@ -1,5 +1,5 @@
 use super::{Position, shell_quote};
-use crate::battery;
+use crate::Result;
 
 pub struct Config<'a> {
     source: &'a str,
@@ -62,26 +62,41 @@ impl<'a> Config<'a> {
             .collect()
     }
 
-    pub fn edit(&self, index: usize, position: Position, binary: &str) -> battery::Result<String> {
+    pub fn edit(&self, index: usize, position: Position, binary: &str) -> Result<String> {
         let (line, _, command) = self.commands[index];
         let side = position.name();
-        let binary = shell_quote(binary);
-        let prefix = format!("{binary} --i3bar-wrap ");
+        let quoted = shell_quote(binary);
+        let prefix = format!("{quoted} --i3bar-wrap ");
+        let standalone = format!("{quoted} --i3bar");
         let next = if let Some(wrapped) = command.strip_prefix(&prefix) {
             let (_, existing_command) = wrapped
                 .split_once(' ')
+                .filter(|(side, cmd)| matches!(*side, "left" | "right") && !cmd.trim().is_empty())
                 .ok_or("Malformed Mouse Battery status command.")?;
             format!("{prefix}{side} {existing_command}")
-        } else if command.contains("--i3bar-wrap") {
-            return Err("This bar already uses a Mouse Battery wrapper at another path.".into());
         } else if command == "-" || command.is_empty() {
-            format!("{binary} --i3bar")
+            standalone
+        } else if command == standalone
+            || command == format!("{binary} --i3bar")
+            || command == "mouse-battery --i3bar"
+        {
+            return Ok(self.source.into());
+        } else if command.contains("--i3bar-wrap")
+            || (command.contains("mouse-battery") && command.contains("--i3bar"))
+        {
+            return Err(
+                "This bar already has an i3bar command. Check the command and path manually."
+                    .into(),
+            );
         } else {
             if command.contains(['\\', '$', '#', '{', '}']) {
                 return Err("This status command contains config variables, escapes or inline syntax. Use the manual example for this bar.".into());
             }
             format!("{prefix}{side} {}", shell_quote(command))
         };
+        if next == command {
+            return Ok(self.source.into());
+        }
 
         let mut lines: Vec<_> = self
             .source
@@ -105,6 +120,30 @@ impl<'a> Config<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standalone_status_is_not_wrapped_on_a_second_run() {
+        let binary = "/tmp/path a/mouse-battery";
+        let source = "bar {\r\n\tstatus_command -\r\n}\r\n";
+        let edited = Config::parse(source)
+            .edit(0, Position::Left, binary)
+            .unwrap();
+        assert_eq!(
+            edited,
+            source.replace(" -", " '/tmp/path a/mouse-battery' --i3bar")
+        );
+        assert_eq!(
+            Config::parse(&edited)
+                .edit(0, Position::Right, binary)
+                .unwrap(),
+            edited
+        );
+        assert!(
+            Config::parse(&edited)
+                .edit(0, Position::Right, "/other")
+                .is_err()
+        );
+    }
 
     #[test]
     fn wraps_only_the_selected_bar_and_keeps_its_original_command() {

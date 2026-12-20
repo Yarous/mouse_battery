@@ -17,12 +17,13 @@ jobs:
       - run: cargo +stable fmt --check
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
       - run: cargo +stable test --locked
+      - name: Check the minimum supported Rust version
+        run: |
+          rustup toolchain install 1.88.0 --profile minimal
+          cargo +1.88.0 check --locked --all-targets
       - run: cargo +stable build --release --locked
       - name: Check the installer
         run: |
           sh -n install.sh
           sh -n packaging/build-release.sh
-          install_home="$(mktemp -d)"
-          XDG_BIN_HOME="$install_home/bin" sh install.sh --local target/release/mouse-battery --no-panel --no-udev
-          "$install_home/bin/mouse-battery" --json
-          rm -rf "$install_home"
+          sh packaging/test-install.sh

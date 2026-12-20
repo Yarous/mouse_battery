@@ -7,25 +7,32 @@ release="$repo/releases/latest/download"
 bin_dir="${XDG_BIN_HOME:-$HOME/.local/bin}"
 panel=auto
 rules=auto
-source=download
+source=
+tag=
+usb_failed=no
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
+
+select_source() {
+    [ -z "$source" ] || die "Choose only one of --version, --build or --local."
+    source=$1
+}
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --version)
+            select_source download
             [ "$#" -ge 2 ] || die "Missing release tag after --version."
-            case "$2" in
-                v[0-9]*.[0-9]*.[0-9]*) ;;
-                *) die "Use a release tag such as v0.4.0." ;;
-            esac
-            case "${2#v}" in *[!0-9.]*) die "Use a release tag such as v0.4.0." ;; esac
-            release="$repo/releases/download/$2"
+            case "$2" in *[!v0-9.]*) die "Expected a release tag in vMAJOR.MINOR.PATCH format." ;; esac
+            printf '%s\n' "$2" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' ||
+                die "Expected a release tag in vMAJOR.MINOR.PATCH format."
+            tag=$2
+            release="$repo/releases/download/$tag"
             shift ;;
-        --build) source=build ;;
+        --build) select_source build ;;
         --local)
+            select_source local
             [ "$#" -ge 2 ] || die "Missing local binary path after --local."
-            source=local
             local_binary=$2
             shift ;;
         --no-panel) panel=no ;;
@@ -33,7 +40,7 @@ while [ "$#" -gt 0 ]; do
         --no-udev) rules=no ;;
         --help|-h)
             cat <<'HELP'
-Usage: sh install.sh [--version v0.4.0 | --build | --local FILE] [--no-panel] [--udev | --no-udev]
+Usage: sh install.sh [--version vMAJOR.MINOR.PATCH | --build | --local FILE] [--no-panel] [--udev | --no-udev]
 Installs in ${XDG_BIN_HOME:-$HOME/.local/bin}. Run without sudo.
 HELP
             exit 0 ;;
@@ -68,7 +75,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
-case "$source" in
+case "${source:-download}" in
     download)
         case "$(uname -m)" in
             x86_64|amd64) arch=x86_64 ;;
@@ -80,25 +87,34 @@ case "$source" in
         fetch "$release/SHA256SUMS" "$tmp/SHA256SUMS" ||
             die "Could not download release checksums. From a source checkout, use sh install.sh --build."
         fetch "$release/$asset" "$tmp/$asset" || die "Could not download $asset."
-        awk -v asset="$asset" '$2 == asset { print }' "$tmp/SHA256SUMS" > "$tmp/selected.sha256"
+        awk -v asset="$asset" 'NF == 2 && $2 == asset { print $1 "  " asset }' "$tmp/SHA256SUMS" > "$tmp/selected.sha256"
         [ -s "$tmp/selected.sha256" ] || die "The release checksum list does not contain $asset."
         (cd "$tmp" && sha256sum -c selected.sha256) || die "The release archive failed its checksum."
         tar -xzf "$tmp/$asset" -C "$tmp" mouse-battery || die "Could not unpack the Mouse Battery binary."
         binary="$tmp/mouse-battery" ;;
     build)
         command -v cargo >/dev/null 2>&1 || die "Install Rust and Cargo, then rerun from the Mouse Battery source checkout."
-        cargo build --release --locked
-        binary="${CARGO_TARGET_DIR:-target}/release/mouse-battery" ;;
+        printf '%s\n' "Building Mouse Battery…"
+        # Let Cargo locate the artifact even with a custom build target or directory.
+        cargo install --quiet --locked --path . --bin mouse-battery --root "$tmp" --no-track
+        binary="$tmp/bin/mouse-battery" ;;
     local) binary=$local_binary ;;
 esac
 
 [ -f "$binary" ] || die "Could not find the executable at $binary."
-"$binary" --version || die "That executable could not run on this system."
 mkdir -p -- "$bin_dir"
-staged=$(mktemp "$bin_dir/.mouse-battery.XXXXXX")
-install -m 0755 -- "$binary" "$staged"
 destination="$bin_dir/mouse-battery"
 [ ! -d "$destination" ] || die "$destination is a directory."
+staged=$(mktemp "$bin_dir/.mouse-battery.XXXXXX")
+install -m 0755 -- "$binary" "$staged"
+# Test the exact file that will replace the current installation, without a PATH lookup.
+version=$("$staged" --version) || die "That executable could not run on this system."
+case "$version" in
+    "mouse-battery "[0-9]*) ;;
+    *) die "The executable does not identify itself as Mouse Battery." ;;
+esac
+[ -z "$tag" ] || [ "$version" = "mouse-battery ${tag#v}" ] || die "Expected $tag, got $version."
+printf '%s\n' "$version"
 mv -f -- "$staged" "$destination"
 staged=
 printf 'Installed %s\n' "$destination"
@@ -146,4 +162,4 @@ case ":${PATH:-}:" in
     *":$bin_dir:"*) ;;
     *) printf '%s\n' "Add $bin_dir to PATH to use the mouse-battery command by name." ;;
 esac
-[ "${usb_failed:-no}" = no ]
+[ "$usb_failed" = no ]

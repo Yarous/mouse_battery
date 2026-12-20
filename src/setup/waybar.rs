@@ -5,7 +5,7 @@ use jsonc_parser::{
 use serde_json::json;
 
 use super::{Position, shell_quote};
-use crate::battery;
+use crate::Result;
 
 const MODULE: &str = "custom/mouse-battery";
 const GROUPS: [&str; 3] = ["modules-left", "modules-center", "modules-right"];
@@ -16,7 +16,7 @@ pub struct Config {
 }
 
 impl Config {
-    pub fn parse(source: &str) -> battery::Result<Self> {
+    pub fn parse(source: &str) -> Result<Self> {
         let doc = CstRootNode::parse(source, &ParseOptions::default())?;
         let bars = if let Some(root) = doc.object_value() {
             vec![root]
@@ -25,7 +25,7 @@ impl Config {
                 .elements()
                 .iter()
                 .map(|node| node.as_object().ok_or("A Waybar entry is not an object."))
-                .collect::<Result<_, _>>()?
+                .collect::<std::result::Result<_, _>>()?
         } else {
             return Err("Expected a Waybar JSONC object or array.".into());
         };
@@ -57,15 +57,11 @@ impl Config {
             .collect()
     }
 
-    pub fn edit(
-        self,
-        indexes: &[usize],
-        position: Position,
-        binary: &str,
-    ) -> battery::Result<String> {
+    pub fn edit(self, indexes: &[usize], position: Position, binary: &str) -> Result<String> {
         let target = GROUPS[position as usize];
         for &index in indexes {
             let bar = &self.bars[index];
+            check_unique(bar, |name| GROUPS.contains(&name) || name == MODULE)?;
             for group in GROUPS {
                 if bar.get(group).is_some() && bar.array_value(group).is_none() {
                     return Err(format!("Bar {} has a non-array {group}.", index + 1).into());
@@ -79,11 +75,16 @@ impl Config {
                 let obj = module
                     .object_value()
                     .ok_or("The existing Waybar module is not an object.")?;
+                check_unique(&obj, |name| {
+                    matches!(name, "exec" | "return-type" | "interval")
+                })?;
                 for (key, value) in settings(&command) {
-                    if obj.get(&key).is_none() {
+                    if let Some(property) = obj.get(&key) {
+                        if key == "exec" || key == "return-type" {
+                            property.set_value(value);
+                        }
+                    } else {
                         obj.append(&key, value);
-                    } else if key == "exec" || key == "return-type" {
-                        obj.get(&key).unwrap().set_value(value);
                     }
                 }
             } else {
@@ -115,6 +116,21 @@ impl Config {
         }
         Ok(self.doc.to_string())
     }
+}
+
+// CstObject::get returns the first matching key. With duplicates the bar may
+// use a different value, leaving the edited setting ineffective.
+fn check_unique(object: &CstObject, relevant: impl Fn(&str) -> bool) -> Result<()> {
+    let mut seen = std::collections::HashSet::new();
+    for property in object.properties() {
+        if let Some(name) = property.decoded_name()
+            && relevant(&name)
+            && !seen.insert(name.clone())
+        {
+            return Err(format!("Waybar defines {name} more than once in the same object.").into());
+        }
+    }
+    Ok(())
 }
 
 fn settings(command: &str) -> Vec<(String, CstInputValue)> {
@@ -167,5 +183,20 @@ mod tests {
     fn does_not_shadow_inherited_groups() {
         let config = Config::parse(r#"{ "include": ["shared.jsonc"] }"#).unwrap();
         assert!(config.edit(&[0], Position::Right, "mouse-battery").is_err());
+    }
+
+    #[test]
+    fn rejects_duplicate_layout_and_command_keys_in_selected_bars_only() {
+        for conflicting in [
+            r#"{ "modules-right": [], "modules-right": ["clock"] }"#,
+            r#"{ "custom/mouse-battery": { "exec": "a", "exec": "b" } }"#,
+        ] {
+            let source = format!("[{{}}, {conflicting}]");
+            let config = Config::parse(&source).unwrap();
+            let edited = config.edit(&[0], Position::Right, "a").unwrap();
+            assert!(edited.contains(conflicting));
+            let config = Config::parse(&source).unwrap();
+            assert!(config.edit(&[0, 1], Position::Right, "a").is_err());
+        }
     }
 }
