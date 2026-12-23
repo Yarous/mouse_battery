@@ -10,12 +10,12 @@ The GitHub release installer supports x86-64 and ARM64 on Linux, including glibc
 curl -fsSL https://github.com/Yarous/mouse_battery/releases/latest/download/install.sh | sh
 ```
 
-You can also download and review `install.sh` from [Releases](https://github.com/Yarous/mouse_battery/releases), then run `sh install.sh`. Pass `--version v0.4.2` to select a release. For an unattended install, pass `--no-panel --no-udev`, then run `mouse-battery --setup` during your desktop session.
+You can also download and review `install.sh` from [Releases](https://github.com/Yarous/mouse_battery/releases), then run `sh install.sh`. Pass `--version v0.5.0` to select a release. For an unattended install, pass `--no-panel --no-udev`, then run `mouse-battery --setup` during your desktop session.
 
 **Debian and Ubuntu.** Download the `.deb` for your architecture from Releases, install it, and run setup as your desktop user. Reconnect a USB receiver or cable if you need direct USB readings.
 
 ```sh
-sudo apt install ./mouse-battery_0.4.2_amd64.deb
+sudo apt install ./mouse-battery_0.5.0_amd64.deb
 mouse-battery --setup
 ```
 
@@ -82,7 +82,9 @@ In continuous modes the app reuses D-Bus connections and USB discovery results. 
 
 Look up your mouse by name and check its receiver or cable ID with `lsusb`. Models that share a receiver can have the same ID. The reading depends on the paired mouse. Some Logitech mice report voltage or a few charge levels, which Mouse Battery converts to an approximate percentage.
 
-The Viper V3 Pro was tested on Ubuntu. The other entries come from upstream drivers and device reports.
+The Viper V3 Pro was tested on Ubuntu. Other entries come from upstream drivers, hardware reports and vendor catalogs. The table includes both cable and receiver IDs. Some ATK and VXE models are identified from the catalog alone. For these, Mouse Battery checks the HID collection and report lengths before asking for a reading.
+
+Rapoo VT mice broadcast status without a request. If a sleeping mouse or a quiet cable sends no report during the listening window (up to 3.2 seconds per interface), the reading is unavailable. The HyperX Pulsefire Haste 2 Core Wireless can briefly report 40% just after waking. Give it a few seconds and check again.
 
 | Mouse model or receiver | USB VID:PID |
 | --- | --- |
@@ -118,15 +120,127 @@ The Viper V3 Pro was tested on Ubuntu. The other entries come from upstream driv
 | ASUS TUF Gaming Mini Miku Edition | `0b05:1c56`, `0b05:1c57` |
 | ASUS TX Gaming Mouse | `0b05:1a8d` |
 | ASUS TX Gaming Mouse Mini | `0b05:1af3`, `0b05:1af5` |
-| ATK A9 Air+ | `373b:1279` |
+| ATK / VXE NearLink 8K Nano receiver | `373b:11dc`, `373b:1291`, `373b:12af`, `373b:12cd`, `373b:1315`, `373b:133e`, `373b:1347`, `373b:1348` |
+| ATK / VXE NearLink 8K receiver | `373b:124f`, `373b:1290`, `373b:12ea`, `373b:1302`, `373b:1332`, `373b:1346`, `373b:134b`, `373b:1375` |
+| ATK / VXE NearLink 8K Tower receiver | `373b:12d1` |
+| ATK / VXE NearLink Nano receiver | `373b:1216`, `373b:133f` |
+| ATK A9 | `373b:1157` |
+| ATK A9 2.0 NK | `373b:1223` |
+| ATK A9 3.0 NK | `373b:1305`, `373b:134e` |
+| ATK A9 Air | `373b:120a`, `373b:1343` |
+| ATK A9 Air+ | `373b:1279`, `373b:127f`, `373b:1288`, `373b:1293` |
+| ATK A9 MAG | `373b:1340` |
 | ATK A9 Max Ultra 2.0 | `373b:11fe` |
+| ATK A9 Mini | `373b:1256`, `373b:125a`, `373b:1268` |
+| ATK A9 Mini Sprigatito Edition | `373b:133b` |
+| ATK A9 Mini+ | `373b:1251`, `373b:1269`, `373b:128e` |
+| ATK A9 NB | `373b:1245` |
+| ATK A9 NB Ultra | `373b:11f3`, `373b:12d0` |
+| ATK A9 NB Ultra+ | `373b:12ab` |
+| ATK A9 NK | `373b:1116` |
+| ATK A9 Plus 2.0+ | `373b:1216`, `373b:1263` |
+| ATK A9 Plus 3.0 NK | `373b:1337`, `373b:134f` |
+| ATK A9 Plus NK | `373b:1115`, `373b:1224`, `373b:1300` |
+| ATK A9 Pro Max | `373b:1117` |
+| ATK A9 Pro Max 2.0 NK | `373b:11db`, `373b:1264`, `373b:1301` |
+| ATK A9 Pro Max 3.0 NK | `373b:1338`, `373b:1350` |
 | ATK A9 SE | `373b:10c9` |
-| ATK A9 Ultimate | `373b:11b6`, `373b:11d9` |
+| ATK A9 SE 3.0 NK | `373b:130f`, `373b:134d` |
+| ATK A9 SE NK | `373b:1135`, `373b:1222` |
+| ATK A9 Ultimate | `373b:11b6`, `373b:11d9`, `373b:1314` |
+| ATK A9 Ultimate 3.0 | `373b:1211` |
+| ATK A9 Ultimate Silent | `373b:12b3` |
+| ATK A9 Ultimate+ | `373b:127e`, `373b:1287`, `373b:1292`, `373b:12f1` |
+| ATK A9 Ultra | `373b:1119` |
+| ATK A9 Ultra Max 2.0 | `373b:11dd`, `373b:126f` |
+| ATK A9 Ultra Max 2.0 Tri-Mode | `373b:11f2`, `373b:1270` |
+| ATK A9 Ultra Max 2.0+ | `373b:128f` |
+| ATK A9 Wireless Charging | `373b:12c6` |
+| ATK A9 X | `373b:11a0` |
 | ATK Dragonfly A9 NB Ultra | `373b:11f4` |
 | ATK Dragonfly F1 | `3554:f503` |
+| ATK Dragonfly F1 V2 NK | `373b:114b` |
+| ATK Dragonfly F1 V2 Plus NK | `373b:114a` |
+| ATK Dragonfly F1 V2 Pro Max | `373b:11ab` |
+| ATK Dragonfly F1 V2 SE NK | `373b:114c` |
+| ATK Duckbill Extreme | `373b:1230` |
+| ATK Duckbill Ultra | `373b:11a6` |
+| ATK F1 Extreme | `373b:1045` |
+| ATK F1 Extreme 2.0 | `373b:11e3` |
+| ATK F1 Leviatan | `373b:105b` |
+| ATK F1 Leviatan 2.0 | `373b:11f0` |
+| ATK F1 Pro | `373b:1014` |
+| ATK F1 Pro Max | `373b:1015` |
+| ATK F1 Ultimate | `373b:102e` |
+| ATK F1 Ultimate 2.0 | `373b:11e4` |
+| ATK F1 Ultimate 2.0+ | `373b:129c` |
+| ATK F1 Ultra | `373b:103c` |
+| ATK F1 Ultra Max 2.0 | `373b:11ed`, `373b:126e` |
+| ATK F1 V3 Pikachu Edition | `373b:132a` |
+| ATK F1 V3 Ultimate | `373b:12fa`, `373b:1344` |
+| ATK F1 V3 Ultimate+ | `373b:12a8`, `373b:12a9`, `373b:1304`, `373b:1308`, `373b:1345` |
+| ATK F1 V3 Ultra Max | `373b:1307` |
+| ATK Fierce X | `373b:1030` |
 | ATK Fire X 8K | `373b:101b` |
-| ATK X1 Pro | `373b:101a` |
-| ATK X1 Ultimate 2.0+ | `373b:1286` |
+| ATK Flow 7 | `373b:12d7` |
+| ATK Ghost Extreme | `373b:120d` |
+| ATK Ghost Extreme+ | `373b:128a` |
+| ATK Ghost Ultimate | `373b:120e`, `373b:123a` |
+| ATK Ghost Ultimate+ | `373b:128b` |
+| ATK MAD R | `373b:132b` |
+| ATK MAD R Major | `373b:103e` |
+| ATK MAD R Major+ | `373b:104c` |
+| ATK Phantom Ultimate | `373b:1296`, `373b:12ce`, `373b:1312`, `373b:137e` |
+| ATK U2 | `373b:11aa` |
+| ATK U2 Mini | `373b:1086` |
+| ATK U2 Mini 2.0 | `373b:11f6` |
+| ATK U2 Mini 2.0+ | `373b:128d` |
+| ATK U2 NK | `373b:110e` |
+| ATK U2 Plus NK | `373b:110d`, `373b:126c`, `373b:12e3` |
+| ATK U2 Pro Max | `373b:1158`, `373b:126d` |
+| ATK U2 SE NK | `373b:1149` |
+| ATK U2 Ultimate | `373b:1087` |
+| ATK U2 Ultimate 2.0 | `373b:11f5` |
+| ATK U2 Ultimate 2.0+ | `373b:128c` |
+| ATK U2 Ultra | `373b:10ac` |
+| ATK U2 Ultra Max 2.0 | `373b:11f7` |
+| ATK X Extreme | `373b:1266` |
+| ATK X1 Air+ | `373b:127c`, `373b:12a2`, `373b:12ec` |
+| ATK X1 Extreme | `373b:10e9` |
+| ATK X1 Extreme 2.0 | `373b:11e5` |
+| ATK X1 Extreme 2.0+ | `373b:1285` |
+| ATK X1 Extreme GT | `373b:120b` |
+| ATK X1 Lite | `373b:113e` |
+| ATK X1 MAG | `373b:1341` |
+| ATK X1 Pro | `373b:1016`, `373b:101a` |
+| ATK X1 Pro Max | `373b:1017` |
+| ATK X1 S NK | `373b:1106`, `373b:131a` |
+| ATK X1 SE NearLink | `373b:1299` |
+| ATK X1 SE NK | `373b:1107`, `373b:130e` |
+| ATK X1 Ultimate | `373b:103d` |
+| ATK X1 Ultimate 2.0 | `373b:11e7` |
+| ATK X1 Ultimate 2.0 Silent | `373b:12b4` |
+| ATK X1 Ultimate 2.0+ | `373b:1286`, `373b:12d9` |
+| ATK X1 Ultra | `373b:102f` |
+| ATK X1 Ultra Max 2.0 | `373b:11ec`, `373b:1274`, `373b:12ff` |
+| ATK X1 Ultra Max 2.0+ Tri-Mode | `373b:12de` |
+| ATK X1 V3 SE NK | `373b:1376` |
+| ATK X1E | `373b:113f` |
+| ATK Y9 NK | `373b:115c` |
+| ATK Y9 Plus NK | `373b:115b` |
+| ATK Y9 Pro Max | `373b:10fd` |
+| ATK Y9 SE NK | `373b:115d` |
+| ATK Y9 Ultimate | `373b:11cf` |
+| ATK Z1 Pro | `373b:1018` |
+| ATK Z1 Pro Max | `373b:1019` |
+| ATK Z1 Ultimate 2.0 | `373b:1201` |
+| ATK Z1 Ultimate 2.0+ | `373b:12b0` |
+| ATK Z1 Ultra | `373b:104a` |
+| ATK Zero | `373b:1154`, `373b:1155`, `373b:124e` |
+| ATK Zero EX | `373b:11cc` |
+| ATK Zero EX+ | `373b:1289` |
+| ATK Zero+ | `373b:129e` |
+| ATK Zero+ Gengar Edition | `373b:1331` |
 | Attack Shark M5 Ultra | `373e:0050`, `373e:0051` |
 | Attack Shark R1 | `1d57:fa60` |
 | Attack Shark R11 Ultra | `3554:fb43`, `3554:fb44` |
@@ -144,13 +258,15 @@ The Viper V3 Pro was tested on Ubuntu. The other entries come from upstream driv
 | AULA X9 | `320f:22ba` |
 | AULA X9 Ultra | `320f:22a0` |
 | CHERRY XTRFY (1K receiver) | `046a:0330` |
+| Chimera V2 | `3554:f512` |
 | Cooler Master MM712 | `2516:0169`, `2516:01b7` |
 | Cooler Master MM731 | `2516:0167`, `2516:01b7` |
 | Corsair Dark Core RGB Pro SE | `1b1c:1b7f` |
 | Corsair M65 RGB Ultra Wireless | `1b1c:1ba6`, `1b1c:1bb5` |
 | Corsair M75 Wireless | `1b1c:1bdc` |
-| Corsair Sabre V2 Pro MG | `1b1c:2b34` |
-| Corsair Sabre v2 Pro Ultralight | `1b1c:2b2a` |
+| Corsair Sabre V2 Pro CF | `1b1c:2b25`, `1b1c:2b35` |
+| Corsair Sabre V2 Pro MG | `1b1c:2b29`, `1b1c:2b34` |
+| Corsair Sabre v2 Pro Ultralight | `1b1c:2b28`, `1b1c:2b2a` |
 | Corsair Sabre v3 Pro Ultralight | `1b1c:2b42`, `1b1c:2b43` |
 | Cougar Revenger Pro | `3554:f5dc`, `3554:f5de`, `3554:f5df` |
 | DAREU A950 PRO | `260d:1115` |
@@ -213,8 +329,15 @@ The Viper V3 Pro was tested on Ubuntu. The other entries come from upstream driv
 | HATOR Quasar 3 PRO | `379a:3328` |
 | HATOR Quasar 3 Ultima | `379a:3319` |
 | HATOR Quasar 3 Ultra | `379a:0cec` |
+| HECATE G5M Pro | `35bb:d3fb` |
 | Hitscan Hyperlight | `3770:0100`, `3770:0200`, `3770:0300` |
+| HyperX Pulsefire Dart | `0951:16e1` |
+| HyperX Pulsefire Haste 2 Core Wireless | `03f0:0ab5` |
+| HyperX Pulsefire Haste 2 Mini | `03f0:0da0` |
+| HyperX Pulsefire Haste 2 S | `03f0:0ab8`, `03f0:0bb8` |
 | HyperX Pulsefire Haste 2 Wireless | `03f0:0d97`, `03f0:0f98` |
+| HyperX Pulsefire Haste Wireless | `03f0:028e`, `03f0:048e` |
+| HyperX Pulsefire Saga Pro | `03f0:06bf` |
 | Inphic In9 Pro | `1d57:fa65` |
 | IO Aurora | `3554:fb08`, `3554:fb09` |
 | IO Aurora Pro | `3554:fb3f`, `3554:fb40` |
@@ -229,13 +352,17 @@ The Viper V3 Pro was tested on Ubuntu. The other entries come from upstream driv
 | LAMZU Atlantis V2 | `3554:f50d`, `3554:f50f` |
 | LAMZU Maya X | `373e:001c`, `373e:001e` |
 | LAMZU Thorn | `3554:f50f`, `3554:f510` |
+| Logitech 27 MHz mouse receiver | `046d:c51b` |
 | Logitech Bolt receiver | `046d:c548` |
-| Logitech G PRO 2 LIGHTSPEED | `046d:c09a` |
+| Logitech EX100 / S510 27 MHz receiver | `046d:c517` |
+| Logitech G PRO 2 LIGHTSPEED | `046d:c09a`, `046d:c543` |
 | Logitech G PRO Wireless | `046d:c088` |
 | Logitech G PRO X SUPERLIGHT | `046d:c094` |
 | Logitech G PRO X SUPERLIGHT 2 | `046d:c09b` |
-| Logitech G PRO X SUPERLIGHT 2 DEX | `046d:c54d` |
+| Logitech G PRO X SUPERLIGHT 2 DEX | `046d:c0a0`, `046d:c54d` |
 | Logitech G PRO X3 SUPERSTRIKE | `046d:c0a9`, `046d:c54f` |
+| Logitech G303 Shroud Edition | `046d:c097`, `046d:c547` |
+| Logitech G304 X LIGHTSPEED | `046d:c0a7`, `046d:c547` |
 | Logitech G305 LIGHTSPEED | `046d:c53f` |
 | Logitech G403 Wireless | `046d:c082` |
 | Logitech G502 LIGHTSPEED | `046d:c08d`, `046d:c539` |
@@ -246,17 +373,19 @@ The Viper V3 Pro was tested on Ubuntu. The other entries come from upstream driv
 | Logitech G700s | `046d:c07c` |
 | Logitech G703 LIGHTSPEED | `046d:c087` |
 | Logitech G703 LIGHTSPEED HERO | `046d:c090` |
+| Logitech G705 | `046d:c096` |
 | Logitech G900 Chaos Spectrum | `046d:c081` |
 | Logitech G903 LIGHTSPEED | `046d:c086` |
 | Logitech G903 LIGHTSPEED HERO | `046d:c091` |
-| Logitech LIGHTSPEED receiver | `046d:c539`, `046d:c53a`, `046d:c53d`, `046d:c53f`, `046d:c541`, `046d:c545`, `046d:c547`, `046d:c54d`, `046d:c54f` |
+| Logitech LIGHTSPEED receiver | `046d:c539`, `046d:c53a`, `046d:c53d`, `046d:c53f`, `046d:c541`, `046d:c543`, `046d:c545`, `046d:c547`, `046d:c54d`, `046d:c54f` |
 | Logitech MX Anywhere 3 | `046d:c52b`, `046d:c532` |
 | Logitech MX Anywhere 3 for Business | `046d:c548` |
 | Logitech MX Anywhere 3S | `046d:c548` |
 | Logitech MX Master 3S | `046d:c548` |
 | Logitech MX Revolution | `046d:c525` |
 | Logitech MX Vertical | `046d:c08a` |
-| Logitech Nano receiver | `046d:c518`, `046d:c51a`, `046d:c51b`, `046d:c521`, `046d:c525`, `046d:c526`, `046d:c52e`, `046d:c52f`, `046d:c531`, `046d:c534`, `046d:c535`, `046d:c537` |
+| Logitech MX3000 27 MHz receiver | `046d:c513` |
+| Logitech Nano receiver | `046d:c518`, `046d:c51a`, `046d:c521`, `046d:c525`, `046d:c526`, `046d:c52e`, `046d:c52f`, `046d:c531`, `046d:c534`, `046d:c535`, `046d:c537` |
 | Logitech Unifying receiver | `046d:c52b`, `046d:c532` |
 | MCHOSE A5 Pro Max | `2023:f013`, `2023:f015`, `2023:f019` |
 | MCHOSE A7 V2 Pro | `3837:100a`, `3837:4018` |
@@ -279,7 +408,81 @@ The Viper V3 Pro was tested on Ubuntu. The other entries come from upstream driv
 | Pulsar X2 V2 Mini | `3554:f507`, `3554:f508` |
 | Pulsar X2N CrazyLight | `3710:3510`, `3710:5406` |
 | Pwnage Symm 3 | `3662:2012` |
-| Rapoo VT9 Pro | `24ae:185a` |
+| Rapoo VT0 | `24ae:1410`, `24ae:4610` |
+| Rapoo VT0 Air Max | `24ae:14a1`, `24ae:46a1` |
+| Rapoo VT0 Max | `24ae:1420`, `24ae:4620` |
+| Rapoo VT0 Max Master | `24ae:144a`, `24ae:464a` |
+| Rapoo VT1 | `24ae:1415`, `24ae:4615` |
+| Rapoo VT1 Max | `24ae:1444`, `24ae:4644` |
+| Rapoo VT1 Pro Max | `24ae:1233`, `24ae:4433` |
+| Rapoo VT1S Max V2 | `24ae:1b0a`, `24ae:4b0a` |
+| Rapoo VT1S V2 | `24ae:146a`, `24ae:466a` |
+| Rapoo VT2 | `24ae:1422`, `24ae:4622` |
+| Rapoo VT2 Air Max V2 | `24ae:1b12`, `24ae:4b12` |
+| Rapoo VT2 Max | `24ae:1423`, `24ae:4623` |
+| Rapoo VT2 Max Master V2 | `24ae:1475`, `24ae:4675` |
+| Rapoo VT2 Max V2 | `24ae:1b09`, `24ae:4b09` |
+| Rapoo VT2 V2 | `24ae:1468`, `24ae:4668` |
+| Rapoo VT2K Max | `24ae:14a4`, `24ae:46a4` |
+| Rapoo VT2S Air Max V2 | `24ae:1b13`, `24ae:4b13` |
+| Rapoo VT2S Max Master V2 | `24ae:1476`, `24ae:4676` |
+| Rapoo VT2S Max V2 | `24ae:1b04`, `24ae:4b04` |
+| Rapoo VT2S V2 | `24ae:145d`, `24ae:465d` |
+| Rapoo VT3 | `24ae:1412`, `24ae:4612` |
+| Rapoo VT3 Air Max V2 | `24ae:1b0c`, `24ae:4b0c` |
+| Rapoo VT3 Max | `24ae:1417`, `24ae:4617` |
+| Rapoo VT3 Max Master V2 | `24ae:146d`, `24ae:466d` |
+| Rapoo VT3 Max V2 | `24ae:1b06`, `24ae:4b06` |
+| Rapoo VT3 Pro | `24ae:1215`, `24ae:4415` |
+| Rapoo VT3 Pro Max | `24ae:1244` |
+| Rapoo VT3 Pro V2 | `24ae:14a5`, `24ae:46a5` |
+| Rapoo VT3 V2 | `24ae:1462`, `24ae:4662` |
+| Rapoo VT3S | `24ae:1411`, `24ae:4611` |
+| Rapoo VT3S Air Max | `24ae:14a2`, `24ae:46a2` |
+| Rapoo VT3S Air Max V2 | `24ae:1b0d`, `24ae:4b0d` |
+| Rapoo VT3S Max | `24ae:1421`, `24ae:4621` |
+| Rapoo VT3S Max Master | `24ae:144b`, `24ae:464b` |
+| Rapoo VT3S Max Master V2 | `24ae:146e`, `24ae:466e` |
+| Rapoo VT3S Max V2 | `24ae:1b07`, `24ae:4b07` |
+| Rapoo VT3S Pro V2 | `24ae:14a6`, `24ae:46a6` |
+| Rapoo VT3S V2 | `24ae:1464`, `24ae:4664` |
+| Rapoo VT4 Air Max V2 | `24ae:1b14`, `24ae:4b14` |
+| Rapoo VT4 Max Master V2 | `24ae:1477`, `24ae:4677` |
+| Rapoo VT4 Max V2 | `24ae:1b03`, `24ae:4b03` |
+| Rapoo VT4 V2 | `24ae:145b`, `24ae:465b` |
+| Rapoo VT6 | `24ae:1451`, `24ae:4651` |
+| Rapoo VT6 Max | `24ae:1452`, `24ae:4652` |
+| Rapoo VT7 | `24ae:1413`, `24ae:4613` |
+| Rapoo VT7 Air Max V2 | `24ae:1b0e`, `24ae:4b0e` |
+| Rapoo VT7 Max | `24ae:1416`, `24ae:4616` |
+| Rapoo VT7 Max Master V2 | `24ae:1470`, `24ae:4670` |
+| Rapoo VT7 Max V2 | `24ae:1b05`, `24ae:4b05` |
+| Rapoo VT7 Pro V2 | `24ae:14a7`, `24ae:46a7` |
+| Rapoo VT7 V2 | `24ae:1460`, `24ae:4660` |
+| Rapoo VT7S Air Max V2 | `24ae:1b0f`, `24ae:4b0f` |
+| Rapoo VT7S Max Master V2 | `24ae:1471`, `24ae:4671` |
+| Rapoo VT7S Max V2 | `24ae:1b02`, `24ae:4b02` |
+| Rapoo VT7S Pro V2 | `24ae:14a8`, `24ae:46a8` |
+| Rapoo VT7S V2 | `24ae:1459`, `24ae:4659` |
+| Rapoo VT8 Air Max V2 | `24ae:1b15`, `24ae:4b15` |
+| Rapoo VT8 Max Master V2 | `24ae:1478`, `24ae:4678` |
+| Rapoo VT8 Max V2 | `24ae:1b0b`, `24ae:4b0b` |
+| Rapoo VT8 V2 | `24ae:146c`, `24ae:466c` |
+| Rapoo VT9 | `24ae:1414`, `24ae:4614` |
+| Rapoo VT9 Air | `24ae:1200` |
+| Rapoo VT9 Air Max V2 | `24ae:1b10`, `24ae:4b10` |
+| Rapoo VT9 Max | `24ae:1418`, `24ae:4618` |
+| Rapoo VT9 Max Master V2 | `24ae:1473`, `24ae:4673` |
+| Rapoo VT9 Max V2 | `24ae:1b08`, `24ae:4b08` |
+| Rapoo VT9 Pro | `24ae:1205`, `24ae:185a`, `24ae:418a`, `24ae:4405` |
+| Rapoo VT9 Pro V2 | `24ae:14a9`, `24ae:46a9` |
+| Rapoo VT9 V2 | `24ae:1466`, `24ae:4666` |
+| Rapoo VT9S Air Max V2 | `24ae:1b11`, `24ae:4b11` |
+| Rapoo VT9S Max Master V2 | `24ae:1474`, `24ae:4674` |
+| Rapoo VT9S Max V2 | `24ae:1b01`, `24ae:4b01` |
+| Rapoo VT9S Pro V2 | `24ae:14aa`, `24ae:46aa` |
+| Rapoo VT9S V2 | `24ae:1453`, `24ae:4653` |
+| Rapoo wireless receiver | `24ae:1214` |
 | Razer Atheris | `1532:0062` |
 | Razer Basilisk Mobile | `1532:00d3`, `1532:00d4` |
 | Razer Basilisk Ultimate | `1532:0086`, `1532:0088` |
@@ -296,7 +499,7 @@ The Viper V3 Pro was tested on Ubuntu. The other entries come from upstream driv
 | Razer DeathAdder V2 X HyperSpeed | `1532:009c` |
 | Razer DeathAdder V3 HyperSpeed | `1532:00c4`, `1532:00c5` |
 | Razer DeathAdder V3 Pro | `1532:00b6`, `1532:00b7`, `1532:00c2`, `1532:00c3` |
-| Razer DeathAdder V4 Pro | `1532:00be`, `1532:00bf` |
+| Razer DeathAdder V4 Pro | `1532:00be`, `1532:00bf`, `1532:00ef`, `1532:00f0` |
 | Razer HyperPolling Wireless Dongle | `1532:00b3` |
 | Razer Lancehead | `1532:0059`, `1532:005a` |
 | Razer Lancehead Wireless | `1532:006f`, `1532:0070` |
@@ -361,10 +564,27 @@ The Viper V3 Pro was tested on Ubuntu. The other entries come from upstream driv
 | VGN Y2 Master | `3554:fb52` |
 | VGN Y2 Pro Max | `3554:fb54` |
 | VXE MAD R | `373b:103f`, `373b:1040`, `373b:104d` |
-| VXE R1 Pro | `3554:f58a` |
+| VXE R1 | `373b:1271` |
+| VXE R1 NK | `373b:1065`, `373b:1066`, `373b:10c7`, `373b:10c8`, `373b:1216`, `373b:124c`, `373b:1311`, `373b:135c` |
+| VXE R1 Pro | `3554:f58a`, `373b:1272` |
 | VXE R1 Pro Max | `3554:f58a`, `3554:f58c`, `373b:1273` |
+| VXE R1 Pro Max 2.0 NK | `373b:129a` |
+| VXE R1 S NK | `373b:121f`, `373b:124d`, `373b:1310`, `373b:135b` |
 | VXE R1 SE | `373b:10c9` |
-| VXE R1 SE+ | `3554:f58e`, `3554:f58f`, `373b:1085` |
+| VXE R1 SE+ | `3554:f58e`, `3554:f58f`, `373b:1085`, `373b:12dc`, `373b:1358`, `373b:1368` |
+| VXE R1 SE+ Silent | `373b:12bf`, `373b:1359` |
+| VXE R1 Ultra | `373b:11d2`, `373b:11f9` |
+| VXE R1S+ | `373b:1084` |
+| VXE R2 SE NK | `373b:12b1` |
+| VXE V3 NK | `373b:1213`, `373b:12d2`, `373b:135d` |
+| VXE V3 Plus | `373b:1215` |
+| VXE V3 Pro Max | `373b:127b` |
+| VXE V3 Pro NK | `373b:1214`, `373b:1306` |
+| VXE V3 Pro Silent NK | `373b:1367` |
+| VXE V3 Silent NK | `373b:1366` |
+| VXE X3 | `373b:1248` |
+| VXE X3 Pro | `373b:1249` |
+| VXE X3 Turbo | `373b:124a` |
 | WLmouse Beast X | `36a7:a887` |
 | WLmouse Beast X Max | `36a7:a880`, `36a7:a881` |
 | WLmouse Beast X Mini Pro | `36a7:a868` |
@@ -378,6 +598,8 @@ The Viper V3 Pro was tested on Ubuntu. The other entries come from upstream driv
 The USB readers use battery commands documented by [OpenRazer](https://github.com/openrazer/openrazer/blob/master/driver/razermouse_driver.c), [Solaar](https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/hidpp20.py), [Rivalcfg](https://github.com/flozz/rivalcfg/tree/master/rivalcfg/devices), [HaloBattery](https://github.com/HeyOkay/HaloBattery/blob/main/docs/protocols.md) and [BatteryHub](https://github.com/ferloom/Wireless-Device-Battery-Monitor). See also the reports for [Dark Project ME5 Pro](https://github.com/Nuitfanee/ClickSync/issues/13) and [IO Aurora](https://github.com/HeyOkay/HaloBattery/issues/493), the [Attack Shark R5 Ultra bridge](https://github.com/maxboeer/attackshark-battery-bridge), [mousebatt](https://github.com/ryanlewis/mousebatt) for VAXEE, and [vole](https://github.com/johanneszab/vole) and [xm2we-linux](https://github.com/okms/xm2we-linux) for Endgame Gear.
 
 OpenRazer's reports for the [Basilisk V4 Pro](https://github.com/openrazer/openrazer/pull/2975), [Basilisk V4 HyperSpeed](https://github.com/openrazer/openrazer/pull/2959) and [Naga V3 Pro](https://github.com/openrazer/openrazer/pull/2945) give the USB interfaces for those models. The [G-Wolves web driver](https://mouse.xyz/Config/env-models.json) lists the cable and receiver IDs. The [Linux HID++ driver](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-logitech-hidpp.c) and [OpenLogi's receiver notes](https://github.com/AprilNEA/OpenLogi/issues/512) cover additional Logitech models.
+
+For ATK and VXE, see the OpenMouse [ATK catalog](https://github.com/OpenMouse-Project/mouse-protocol/blob/fbb6b751/src/drivers/atk/device-catalog.generated.ts), [CompX captures](https://github.com/OpenMouse-Project/mouse-protocol/blob/fbb6b751/docs/atk-testing.md), [NearLink IDs and framing](https://github.com/OpenMouse-Project/mouse-protocol/blob/fbb6b751/src/bitmouse/index.ts) and [VXE R1 NK tests](https://github.com/OpenMouse-Project/mouse-protocol/blob/fbb6b751/docs/vxe-r1-nk-testing.md). BatteryTray documents [Rapoo's passive reports](https://github.com/qu1ncky/BatteryTray/blob/0d0cb99/src/providers/devices/passive_mice.rs) and [Razer interfaces and timing](https://github.com/qu1ncky/BatteryTray/blob/0d0cb99/src/providers/razer_peripheral.rs). The HyperX readers use [BatteryHub's Pulsefire notes](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/main/docs/hyperx_haste_2.md) and [Haste 2 S captures](https://github.com/OpenMouse-Project/mouse-protocol/blob/fbb6b751/docs/hyperx-pulsefire-haste-2-s.md). [PeriHub's device list](https://github.com/hex-dump/perihub/blob/main/docs/devices.md) and the [Linux Logitech receiver driver](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-logitech-dj.c) cover additional HID++ devices and 27 MHz receiver slots.
 
 ## Development
 

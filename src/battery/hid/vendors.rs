@@ -1,10 +1,13 @@
+mod atk;
 mod catalog;
 mod extra;
+mod hyperx;
 mod logitech;
+mod rapoo;
 mod razer;
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     thread,
     time::{Duration, Instant},
 };
@@ -28,6 +31,7 @@ enum GWolvesReport {
 #[derive(Clone, Copy)]
 enum Protocol {
     Compx,
+    Atk(atk::Channel),
     Realtek,
     Feature83,
     Attack83,
@@ -36,7 +40,7 @@ enum Protocol {
     Rival,
     Rival650,
     Inphic,
-    Rapoo,
+    Rapoo(rapoo::Report),
     Vaxee,
     Logitech(logitech::Connection),
     GWolves(GWolvesReport),
@@ -57,7 +61,7 @@ enum Protocol {
     Aula8k(bool),
     Asus(u8, bool),
     AsusOmni,
-    HyperX,
+    Pulsefire(hyperx::Profile),
     Endgame4k,
     EndgameWe,
     Glorious,
@@ -78,6 +82,7 @@ enum Probe {
 impl Protocol {
     fn probe(self, product: u16, usage: (u16, u16)) -> Option<Probe> {
         let supported = match self {
+            Self::Atk(channel) => channel.matches(usage),
             Self::Compx => usage == (0xff02, 2),
             Self::Realtek => usage == (0xff01, 1),
             Self::Feature83 => usage.0 == 0xffff,
@@ -86,7 +91,7 @@ impl Protocol {
             Self::Aerox(_) | Self::Rival => usage == (0xffc0, 1),
             Self::Rival650 | Self::Razer(_) => true,
             Self::Inphic => usage == (0x000a, 0),
-            Self::Rapoo => matches!(usage, (0xff00, 2 | 0x0e)),
+            Self::Rapoo(report) => report.matches(usage),
             Self::Vaxee => usage.0 == 0xff05,
             Self::Logitech(_) => return logitech::report_id(product, usage).map(Probe::Logitech),
             Self::GWolves(_) if product == 0x3854 && usage == (0xff02, 2) => {
@@ -109,7 +114,7 @@ impl Protocol {
             Self::Aula8k(_) => usage == (0xff1c, 0x0092),
             Self::Asus(_, _) => usage.0 >= 0xff00,
             Self::AsusOmni => usage == (0xff01, 3),
-            Self::HyperX => usage == (0xff00, 1),
+            Self::Pulsefire(profile) => profile.matches(usage),
             Self::Endgame4k => usage == (0xff01, 2),
             Self::EndgameWe => usage == (0xff02, 2),
             Self::Glorious => matches!(usage.0, 0xffa0 | 0xffff),
@@ -123,13 +128,11 @@ impl Protocol {
         match self {
             Self::Razer(profile) => Some(profile.interface),
             Self::Asus(0, _) | Self::Rival650 => Some(0),
-            Self::Realtek
-            | Self::Asus(_, _)
-            | Self::AsusOmni
-            | Self::HyperX
-            | Self::Glorious
-            | Self::Ajazz159 => Some(2),
-            Self::Rapoo
+            Self::Realtek | Self::Asus(_, _) | Self::AsusOmni | Self::Glorious | Self::Ajazz159 => {
+                Some(2)
+            }
+            Self::Pulsefire(profile) => profile.interface(),
+            Self::Rapoo(_)
             | Self::Aula8k(_)
             | Self::EndgameWe
             | Self::Msi
@@ -167,7 +170,12 @@ use Protocol::*;
 use catalog::MODELS;
 
 fn models() -> impl Iterator<Item = &'static Model> {
-    razer::MODELS.iter().chain(MODELS)
+    razer::MODELS
+        .iter()
+        .chain(MODELS)
+        .chain(hyperx::MODELS)
+        .chain(atk::MODELS)
+        .chain(rapoo::MODELS)
 }
 
 fn products() -> impl Iterator<Item = (&'static Model, u16)> {
@@ -246,8 +254,20 @@ impl Devices {
 }
 
 pub(super) fn append_rules(rules: &mut String) {
+    // Group only IDs with identical permissions. Bound line length even for
+    // vendors with hundreds of products.
+    let mut groups = BTreeMap::new();
     for spec in models() {
-        append_rule(rules, spec.vendor, spec.products, spec.protocol.interface());
+        groups
+            .entry((spec.vendor, spec.protocol.interface()))
+            .or_insert_with(Vec::new)
+            .extend_from_slice(spec.products);
+    }
+    for ((vendor, interface), mut products) in groups {
+        products.sort_unstable();
+        for chunk in products.chunks(32) {
+            append_rule(rules, vendor, chunk, interface);
+        }
     }
 }
 
@@ -272,6 +292,7 @@ fn read_model(
             }
             read_compx(device)?
         }
+        Atk(channel) => atk::read(device, channel)?,
         Realtek => read_realtek(device)?,
         Feature83 | Attack83 => feature83(device)?,
         MchoseG7 => {
@@ -310,7 +331,11 @@ fn read_model(
                 model: model_name.into(),
             });
         }
-        Rapoo => input(device, Duration::from_millis(2500), parse_rapoo)?,
+        Rapoo(report) => {
+            let (model_name, reading) = rapoo::read(device, report, spec)?.ok_or(NO_REPLY)?;
+            name = Some(model_name.into());
+            Some(reading)
+        }
         Aula580 if extra::check_reports(device, 0, 256, 256, 0)? => extra::aula_580(device)?,
         Aula580Se if extra::check_reports(device, 0x0c, 0, 0, 256)? => extra::aula_580_se(device)?,
         Aula590 if extra::check_reports(device, 6, 0, 0, 320)? => extra::aula_590(device)?,
@@ -327,7 +352,7 @@ fn read_model(
         Aula8k(_) => None,
         Asus(report_id, steps) => extra::asus(device, report_id, steps)?,
         AsusOmni => extra::asus(device, 3, false)?,
-        HyperX => extra::hyperx(device)?,
+        Pulsefire(profile) => hyperx::read(device, profile)?,
         Endgame4k => extra::endgame_4k(device)?,
         EndgameWe => extra::endgame_we(device)?,
         Glorious => extra::glorious(device)?,
@@ -617,13 +642,6 @@ fn parse_inphic(data: &[u8], product: u16) -> Option<(Charge, &'static str)> {
     Some((reading, name))
 }
 
-fn parse_rapoo(data: &[u8]) -> Option<Charge> {
-    let [0xbb, 0xb0, 0x42, 0x20, 0x03, state @ (1 | 2), level, ..] = data else {
-        return None;
-    };
-    charge(*level, state - 1)
-}
-
 fn charge(percent: u8, state: u8) -> Option<Charge> {
     (percent <= 100 && state <= 1).then_some((percent, Some(state == 1)))
 }
@@ -713,9 +731,5 @@ mod tests {
             Some(((74, Some(false)), "Delux M900 Pro"))
         );
         assert!(parse_inphic(&[3, 0x10, 0x50, 3, 7], 0xfa60).is_none());
-        assert_eq!(
-            parse_rapoo(&[0xbb, 0xb0, 0x42, 0x20, 3, 1, 100]),
-            Some((100, Some(false)))
-        );
     }
 }

@@ -7,7 +7,7 @@ use std::{
 
 use serde_json::{Value, value::RawValue};
 
-use super::Status;
+use super::{Status, wait_for_poll};
 use crate::{POLL_INTERVAL, Result};
 
 enum Frame {
@@ -46,7 +46,10 @@ pub fn wrap_i3bar(side: &str, command: &str) -> Result<()> {
     let initial = Status::read(&mut reader);
     thread::spawn(move || {
         loop {
-            thread::sleep(POLL_INTERVAL);
+            if let Err(error) = wait_for_poll(&io::stdout(), POLL_INTERVAL) {
+                let _ = poll.send(Event::Done(Err(error.into())));
+                break;
+            }
             if poll
                 .send(Event::Battery(Status::read(&mut reader)))
                 .is_err()
@@ -107,16 +110,34 @@ fn read_status(mut input: impl BufRead, sender: &SyncSender<Event>) -> Result<()
                 sender.send(Event::Close)?;
                 break;
             }
-            _ => {}
+            Some(b'[') => {}
+            _ => return Err("Expected an array of i3bar blocks.".into()),
         }
-        let values = serde_json::Deserializer::from_reader(&mut input)
-            .into_iter()
-            .next()
-            .transpose()?
-            .ok_or("Expected an i3bar status update.")?;
+        let values = read_blocks(&mut input)?;
         sender.send(Event::Update(Frame::Blocks(values)))?;
     }
     Ok(())
+}
+
+fn read_blocks(input: &mut impl BufRead) -> Result<Box<RawValue>> {
+    // A typical update fits in the buffer. Parse that slice directly rather
+    // than copying each byte through Read. Never wait for a trailing newline.
+    let mut stream = serde_json::Deserializer::from_slice(input.fill_buf()?).into_iter();
+    match stream.next() {
+        Some(Ok(blocks)) => {
+            let len = stream.byte_offset();
+            input.consume(len);
+            Ok(blocks)
+        }
+        // A frame split across reads still needs a streaming parser.
+        Some(Err(error)) if error.is_eof() => serde_json::Deserializer::from_reader(input)
+            .into_iter()
+            .next()
+            .transpose()?
+            .ok_or_else(|| "Expected an i3bar status update.".into()),
+        Some(Err(error)) => Err(error.into()),
+        None => Err("Expected an i3bar status update.".into()),
+    }
 }
 
 fn skip_stream_bytes(input: &mut impl BufRead, skip: impl Fn(u8) -> bool) -> io::Result<()> {
@@ -202,6 +223,19 @@ mod tests {
     use super::*;
     use crate::battery;
     use serde_json::json;
+
+    #[test]
+    fn split_frames_preserve_bytes_and_leave_the_next_frame_buffered() {
+        let frame = r#"[{"full_text":"⚡ ],[ \"quote\"","custom":18446744073709551619}]"#;
+        let source = format!("{frame},[]");
+        for size in 1..=source.len() {
+            let mut input = BufReader::with_capacity(size, source.as_bytes());
+            assert_eq!(read_blocks(&mut input).unwrap().get(), frame);
+            assert_eq!(input.fill_buf().unwrap().first(), Some(&b','));
+            input.consume(1);
+            assert_eq!(read_blocks(&mut input).unwrap().get(), "[]");
+        }
+    }
 
     fn wrap(input: &[u8], left: bool) -> Result<String> {
         let (sender, events) = sync_channel(1);

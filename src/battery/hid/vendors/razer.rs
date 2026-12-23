@@ -13,6 +13,7 @@ const GET_CHARGING: u8 = 0x84;
 pub(super) struct Profile {
     pub(super) interface: u8,
     transaction: u8,
+    initial_wait_ms: u16,
     charging: Charging,
 }
 
@@ -26,11 +27,18 @@ enum Charging {
 const MODERN: Profile = Profile {
     interface: 0,
     transaction: 0x1f,
+    initial_wait_ms: 30,
     charging: Charging::Query,
 };
 const REPLACEABLE: Profile = Profile {
     charging: Charging::Replaceable,
     ..MODERN
+};
+// OpenRazer gives the low-power Atheris and Orochi receivers 400 ms,
+// longer than the previous entire retry budget.
+const LOW_POWER: Profile = Profile {
+    initial_wait_ms: 400,
+    ..REPLACEABLE
 };
 const LEVEL_ONLY: Profile = Profile {
     charging: Charging::Unknown,
@@ -48,6 +56,12 @@ const LEGACY: Profile = Profile {
     transaction: 0xff,
     ..MODERN
 };
+// Older wired and dock models need only 600 microseconds in OpenRazer.
+// The Viper Ultimate shares the transaction byte, but needs the longer wait.
+const CLASSIC: Profile = Profile {
+    initial_wait_ms: 1,
+    ..LEGACY
+};
 const LEGACY_REPLACEABLE: Profile = Profile {
     transaction: 0xff,
     ..REPLACEABLE
@@ -60,7 +74,7 @@ pub(super) const MODELS: &[Model] = &[
         "Razer Viper V3 Pro",
         Razer(MODERN),
     ),
-    model(VENDOR, &[0x0062], "Razer Atheris", Razer(REPLACEABLE)),
+    model(VENDOR, &[0x0062], "Razer Atheris", Razer(LOW_POWER)),
     model(
         VENDOR,
         &[0x00d3, 0x00d4],
@@ -148,7 +162,7 @@ pub(super) const MODELS: &[Model] = &[
     ),
     model(
         VENDOR,
-        &[0x00be, 0x00bf],
+        &[0x00be, 0x00bf, 0x00ef, 0x00f0],
         "Razer DeathAdder V4 Pro",
         Razer(MODERN),
     ),
@@ -174,13 +188,13 @@ pub(super) const MODELS: &[Model] = &[
         VENDOR,
         &[0x0024, 0x0025],
         "Razer Mamba (2012)",
-        Razer(LEGACY),
+        Razer(CLASSIC),
     ),
     model(
         VENDOR,
         &[0x0044, 0x0045],
         "Razer Mamba Chroma",
-        Razer(LEGACY),
+        Razer(CLASSIC),
     ),
     model(
         VENDOR,
@@ -188,12 +202,12 @@ pub(super) const MODELS: &[Model] = &[
         "Razer Mamba Wireless (2018)",
         Razer(TRANSACTION_3F),
     ),
-    model(VENDOR, &[0x001f], "Razer Naga Epic", Razer(LEGACY)),
+    model(VENDOR, &[0x001f], "Razer Naga Epic", Razer(CLASSIC)),
     model(
         VENDOR,
         &[0x003e, 0x003f],
         "Razer Naga Epic Chroma",
-        Razer(LEGACY),
+        Razer(CLASSIC),
     ),
     model(VENDOR, &[0x008f, 0x0090], "Razer Naga Pro", Razer(MODERN)),
     model(
@@ -209,15 +223,23 @@ pub(super) const MODELS: &[Model] = &[
         Razer(MODERN),
     ),
     model(VENDOR, &[0x00e7], "Razer Naga V3 Pro", Razer(MODERN)),
-    model(VENDOR, &[0x00e8], "Razer Naga V3 Pro", Razer(INTERFACE_3)),
-    model(VENDOR, &[0x0094], "Razer Orochi V2", Razer(REPLACEABLE)),
+    model(
+        VENDOR,
+        &[0x00e8],
+        "Razer Naga V3 Pro",
+        Razer(Profile {
+            initial_wait_ms: 100,
+            ..INTERFACE_3
+        }),
+    ),
+    model(VENDOR, &[0x0094], "Razer Orochi V2", Razer(LOW_POWER)),
     model(
         VENDOR,
         &[0x00e0],
         "Razer Orochi V2 (2026)",
-        Razer(REPLACEABLE),
+        Razer(LOW_POWER),
     ),
-    model(VENDOR, &[0x0032], "Razer Ouroboros", Razer(LEGACY)),
+    model(VENDOR, &[0x0032], "Razer Ouroboros", Razer(CLASSIC)),
     model(VENDOR, &[0x0080, 0x0077], "Razer Pro Click", Razer(MODERN)),
     model(
         VENDOR,
@@ -290,14 +312,28 @@ pub(super) fn read(device: &HidDevice, profile: Profile) -> Result<Charge> {
 }
 
 fn query(device: &HidDevice, profile: Profile, command: u8) -> Result<u8> {
-    device.send_feature_report(&request(profile.transaction, command))?;
+    let request = request(profile.transaction, command);
+    device.send_feature_report(&request)?;
 
-    for _ in 0..5 {
-        thread::sleep(Duration::from_millis(30));
+    let mut delay = profile.initial_wait_ms;
+    let mut retried = false;
+    for attempt in 0..5 {
+        thread::sleep(Duration::from_millis(delay.into()));
+        delay = 30;
         let mut report = [0; REPORT_SIZE];
         let size = device.get_feature_report(&mut report)?;
-        if let Some(value) = response(&report[..size], command)? {
-            return Ok(value);
+        match response(&report[..size], command)? {
+            Reply::Value(value) => return Ok(value),
+            Reply::Pending => continue,
+            // A sleeping receiver can time out on the first radio exchange.
+            // Only resend on an explicit timeout, never while it is busy.
+            Reply::Timeout if !retried && attempt < 4 => {
+                retried = true;
+                thread::sleep(Duration::from_millis(10));
+                device.send_feature_report(&request)?;
+                delay = profile.initial_wait_ms.max(60);
+            }
+            Reply::Timeout => break,
         }
     }
 
@@ -313,18 +349,26 @@ fn request(transaction: u8, command: u8) -> [u8; REPORT_SIZE] {
     report
 }
 
-fn response(report: &[u8], command: u8) -> Result<Option<u8>> {
+#[derive(Debug, PartialEq, Eq)]
+enum Reply {
+    Pending,
+    Timeout,
+    Value(u8),
+}
+
+fn response(report: &[u8], command: u8) -> Result<Reply> {
     if report.len() != REPORT_SIZE {
         return Err(
             io::Error::new(io::ErrorKind::InvalidData, "Incomplete Razer HID response").into(),
         );
     }
     if report[3..5] != [0, 0] || report[7..9] != [7, command] {
-        return Ok(None);
+        return Ok(Reply::Pending);
     }
     match report[1] {
-        0x00 | 0x01 => Ok(None),
-        0x02 if report[6] >= 2 => Ok(Some(report[10])),
+        0x00 | 0x01 => Ok(Reply::Pending),
+        0x02 if report[6] >= 2 => Ok(Reply::Value(report[10])),
+        0x04 => Ok(Reply::Timeout),
         status => Err(format!(
             "Razer battery command {command:#04x} returned status {status:#04x}"
         )
@@ -354,18 +398,19 @@ mod tests {
     #[test]
     fn reads_only_successful_replies_for_the_requested_command() {
         let mut report = request(0x3f, GET_BATTERY);
-        assert_eq!(response(&report, GET_BATTERY).unwrap(), None);
+        assert_eq!(response(&report, GET_BATTERY).unwrap(), Reply::Pending);
         report[1] = 1;
-        assert_eq!(response(&report, GET_BATTERY).unwrap(), None);
+        assert_eq!(response(&report, GET_BATTERY).unwrap(), Reply::Pending);
         report[1] = 2;
         report[10] = 0x1d;
-        assert_eq!(
-            response(&report, GET_BATTERY).unwrap().map(percent),
-            Some(11)
-        );
+        assert_eq!(response(&report, GET_BATTERY).unwrap(), Reply::Value(0x1d));
+        assert_eq!(percent(0x1d), 11);
         assert_eq!([0, 127, 186, 255].map(percent), [0, 50, 73, 100]);
-        assert_eq!(response(&report, GET_CHARGING).unwrap(), None);
+        assert_eq!(response(&report, GET_CHARGING).unwrap(), Reply::Pending);
         report[1] = 4;
+        assert_eq!(response(&report, GET_BATTERY).unwrap(), Reply::Timeout);
+        assert_eq!(response(&report, GET_CHARGING).unwrap(), Reply::Pending);
+        report[1] = 5;
         assert!(response(&report, GET_BATTERY).is_err());
         assert!(response(&report[..90], GET_BATTERY).is_err());
     }

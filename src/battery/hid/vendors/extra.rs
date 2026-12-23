@@ -370,21 +370,6 @@ fn parse_asus(data: &[u8], steps: bool) -> Option<Charge> {
     (percent <= 100).then_some((percent, Some(on_power && percent < 100)))
 }
 
-pub(super) fn hyperx(device: &HidDevice) -> Result<Option<Charge>> {
-    let mut request = [0; 64];
-    request[..2].copy_from_slice(&[0x50, 2]);
-    output(device, &request, |r| {
-        let payload = r.strip_prefix(&[0x51, 2])?;
-        let percent = *payload.first()?;
-        let charging = match payload.get(1)? {
-            0 | 2 => Some(false),
-            1 => Some(true),
-            _ => None,
-        };
-        (percent <= 100).then_some((percent, charging))
-    })
-}
-
 pub(super) fn endgame_4k(device: &HidDevice) -> Result<Option<Charge>> {
     let mut request = [0; 64];
     request[..2].copy_from_slice(&[0xa1, 0xb4]);

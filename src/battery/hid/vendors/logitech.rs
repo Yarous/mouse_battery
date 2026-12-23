@@ -14,6 +14,7 @@ const LONG_REPORT: usize = 20;
 #[derive(Clone, Copy)]
 pub(super) enum Connection {
     Receiver,
+    Receiver27MHz,
     Nano,
     Cable,
     LegacyCable,
@@ -23,7 +24,7 @@ impl Connection {
     pub(super) fn interface(self) -> u8 {
         match self {
             Self::Receiver | Self::Cable => 2,
-            Self::Nano | Self::LegacyCable => 1,
+            Self::Nano | Self::Receiver27MHz | Self::LegacyCable => 1,
         }
     }
 }
@@ -54,6 +55,7 @@ pub(super) fn read(
     match connection {
         Connection::Cable => link.read_features(0xff, true),
         Connection::LegacyCable => Ok(link.read_registers(0xff)?.map(|charge| (None, charge))),
+        Connection::Receiver27MHz => read_27mhz(|slot| link.read_registers(slot)),
         Connection::Receiver | Connection::Nano => {
             let slots = match product {
                 0xc534 => 2,
@@ -71,6 +73,19 @@ pub(super) fn read(
             link.read_features(0xff, false)
         }
     }
+}
+
+fn read_27mhz(
+    mut read_slot: impl FnMut(u8) -> Result<Option<Charge>>,
+) -> Result<Option<MouseBattery>> {
+    // These receivers lack pairing registers. Linux's hid-logitech-dj assigns
+    // slots 1 and 2 to mice, 3 to a keyboard and 4 to a numpad.
+    for slot in 1..=2 {
+        if let Some(charge) = read_slot(slot)? {
+            return Ok(Some((None, charge)));
+        }
+    }
+    Ok(None)
 }
 
 struct Link<'a> {
@@ -92,6 +107,15 @@ impl Link<'_> {
             }
         }
 
+        let Some(reading) = self.battery(slot)? else {
+            return Ok(None);
+        };
+        let name = name_feature.and_then(|feature| self.name(slot, feature).ok().flatten());
+        Ok(Some((name, reading)))
+    }
+
+    fn battery(&mut self, slot: u8) -> Result<Option<Charge>> {
+        let mut coarse = None;
         for (id, command) in [
             (UNIFIED_BATTERY, 1),
             (BATTERY_STATUS, 0),
@@ -100,14 +124,28 @@ impl Link<'_> {
             let Some(feature) = self.feature(slot, id)? else {
                 continue;
             };
-            let reading =
-                self.request(slot, feature, command, &[], |data| parse_battery(id, data))?;
-            if let Some(reading) = reading {
-                let name = name_feature.and_then(|feature| self.name(slot, feature).ok().flatten());
-                return Ok(Some((name, reading)));
+            let Some(status) = self.request(slot, feature, command, &[], |data| {
+                data.first_chunk::<3>().copied()
+            })?
+            else {
+                continue;
+            };
+            if let Some(reading) = parse_battery(id, &status) {
+                return Ok(Some(reading));
+            }
+            if id == UNIFIED_BATTERY
+                && let [0, level @ (1 | 2 | 4 | 8), state @ 0..=4] = status
+            {
+                coarse = Some((feature, level, state));
             }
         }
-        Ok(None)
+        // Ask for capabilities only after exhausting the numeric sources.
+        let Some((feature, level, state)) = coarse else {
+            return Ok(None);
+        };
+        self.request(slot, feature, 0, &[], |caps| {
+            parse_level(level, state, caps)
+        })
     }
 
     fn read_legacy_mouse(&mut self, slot: u8, product: u16) -> Result<Option<MouseBattery>> {
@@ -277,6 +315,25 @@ fn parse_codename(data: &[u8]) -> Option<String> {
     (!name.trim().is_empty() && !name.contains('\0')).then(|| name.to_owned())
 }
 
+// HID++ 0x1004 devices without state-of-charge support can report one of
+// four levels instead. Use Solaar's estimates only for advertised levels.
+fn parse_level(level: u8, state: u8, caps: &[u8]) -> Option<Charge> {
+    let [supported, flags, ..] = *caps else {
+        return None;
+    };
+    if flags & 2 != 0 || supported & level == 0 {
+        return None;
+    }
+    let percent = match level {
+        1 => 5,
+        2 => 20,
+        4 => 50,
+        8 => 90,
+        _ => return None,
+    };
+    parse_battery(UNIFIED_BATTERY, &[percent, level, state])
+}
+
 fn parse_register(register: u8, data: &[u8]) -> Option<Charge> {
     match (register, data) {
         (0x0d, [0, 0, 0, ..]) => None,
@@ -353,6 +410,40 @@ fn voltage_percent(millivolts: u16) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_receivers_only_poll_mouse_slots() {
+        assert_eq!(Connection::Receiver27MHz.interface(), 1);
+        let mut visited = Vec::new();
+        let reading = read_27mhz(|slot| {
+            visited.push(slot);
+            Ok(None)
+        })
+        .unwrap();
+        assert_eq!(visited, [1, 2]);
+        assert_eq!(reading, None);
+        let reading = read_27mhz(|slot| {
+            assert_eq!(slot, 1);
+            Ok(parse_register(0x07, &[5, 0, 0]))
+        })
+        .unwrap();
+        assert_eq!(reading, Some((None, (50, Some(false)))));
+    }
+
+    #[test]
+    fn estimates_levels_only_when_advertised_instead_of_percentages() {
+        for (level, percent) in [(1, 5), (2, 20), (4, 50), (8, 90)] {
+            assert_eq!(
+                parse_level(level, 0, &[15, 0]),
+                Some((percent, Some(false)))
+            );
+        }
+        assert_eq!(parse_level(4, 2, &[4, 1]), Some((50, Some(true))));
+        assert_eq!(parse_level(4, 0, &[4, 2]), None);
+        assert_eq!(parse_level(4, 0, &[3, 1]), None);
+        assert_eq!(parse_level(3, 0, &[3, 0]), None);
+        assert_eq!(parse_level(1, 0, &[1]), None);
+    }
 
     #[test]
     fn pairs_legacy_receiver_replies_with_the_requested_slot_and_register() {

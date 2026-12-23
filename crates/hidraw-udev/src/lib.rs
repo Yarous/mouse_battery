@@ -36,7 +36,7 @@ impl Enumerator {
         // A single device can disappear between readdir and reading uevent.
         Ok(fs::read_dir("/sys/class/hidraw")?
             .flatten()
-            .filter_map(|entry| Device::from_syspath(&entry.path()).ok()))
+            .filter_map(|entry| Device::from_class_entry(&entry.path()).ok()))
     }
 }
 
@@ -50,6 +50,18 @@ pub struct Device {
 }
 
 impl Device {
+    fn from_class_entry(path: &Path) -> io::Result<Self> {
+        // Kernel class links point directly into the device tree. Resolving
+        // each PCI/USB ancestor with realpath repeats many readlink calls.
+        if let Ok(target) = fs::read_link(path)
+            && let Ok(relative) = target.strip_prefix("../../devices")
+            && let Some(root) = path.ancestors().nth(3)
+        {
+            return Self::load(root.join("devices").join(relative));
+        }
+        Self::from_syspath(path)
+    }
+
     pub fn from_syspath(path: &Path) -> io::Result<Self> {
         Self::load(path.canonicalize()?)
     }
@@ -125,6 +137,25 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     use super::*;
+
+    #[test]
+    fn resolves_kernel_class_links_and_falls_back_for_other_layouts() -> io::Result<()> {
+        let tree = tempfile::tempdir()?;
+        let class = tree.path().join("class/hidraw");
+        let node = tree.path().join("devices/usb1/hidraw/hidraw1");
+        fs::create_dir_all(&class)?;
+        fs::create_dir_all(&node)?;
+        fs::write(node.join("uevent"), "DEVNAME=hidraw1\n")?;
+        let link = class.join("hidraw1");
+        symlink("../../devices/usb1/hidraw/hidraw1", &link)?;
+        assert_eq!(Device::from_class_entry(&link)?.syspath(), node);
+        fs::remove_file(&link)?;
+        symlink(&node, &link)?;
+        assert_eq!(Device::from_class_entry(&link)?.syspath(), node);
+        fs::remove_file(node.join("uevent"))?;
+        assert!(Device::from_class_entry(&link).is_err());
+        Ok(())
+    }
 
     #[test]
     fn finds_the_nearest_matching_usb_parent_and_preserves_metadata() -> io::Result<()> {

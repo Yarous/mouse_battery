@@ -1,8 +1,8 @@
-use super::{Position, shell_quote};
+use super::{Position, panel_command_streams, shell_quote};
 use crate::Result;
 
 const MODULE: &str = "mouse-battery";
-const WATCH_ARGS: &str = " --watch --text";
+const OUTPUT: &str = " --text";
 
 struct ModuleCommand {
     line: usize,
@@ -157,8 +157,13 @@ fn module_command(lines: &[&str], section: std::ops::Range<usize>) -> Result<Mod
     if tail.contains('$') {
         return Err("The Polybar tail setting is a reference. Set the command manually.".into());
     }
-    let watch = matches!(tail.as_str(), "true" | "yes" | "on" | "1")
-        && value.trim_matches('"').ends_with(WATCH_ARGS);
+    let command = value
+        .strip_prefix('"')
+        .and_then(|value| value.strip_suffix('"'))
+        .unwrap_or(value)
+        .replace("\\\\", "\\");
+    let watch = panel_command_streams(&command, OUTPUT)?
+        && matches!(tail.as_str(), "true" | "yes" | "on" | "1");
     Ok(ModuleCommand { line, watch })
 }
 
@@ -182,9 +187,9 @@ fn command(binary: &str, watch: bool) -> String {
     // Polybar consumes a level of backslash escaping before invoking the shell.
     let quoted = shell_quote(binary).replace('\\', "\\\\");
     if watch {
-        format!("exec {quoted}{WATCH_ARGS}")
+        format!("exec {quoted} --watch{OUTPUT}")
     } else {
-        format!("{quoted} --text")
+        format!("{quoted}{OUTPUT}")
     }
 }
 
@@ -270,6 +275,8 @@ mod tests {
             "[module/mouse-battery]\ntype=custom/ipc\nexec=a",
             "[module/mouse-battery]\ntype=custom/script\ntype=custom/script\nexec=a",
             "[module/mouse-battery]\ntail=true\ntail=false\nexec=a",
+            "[module/mouse-battery]\nexec=${other.command}",
+            "[module/mouse-battery]\nexec=old --text | sed s/Mouse/M/",
         ] {
             assert!(Config::parse(&format!("[bar/main]\n{module}")).is_err());
         }

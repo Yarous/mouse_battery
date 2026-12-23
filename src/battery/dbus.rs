@@ -4,7 +4,7 @@ use zbus::{
     blocking::Connection,
     fdo::ManagedObjects,
     proxy::MethodFlags,
-    zvariant::{OwnedObjectPath, OwnedValue},
+    zvariant::{ObjectPath, OwnedValue},
 };
 
 use super::Reading;
@@ -48,19 +48,23 @@ const RAZER_DEVICE: &str = "razer.device.misc";
 const RAZER_POWER: &str = "razer.device.power";
 const UPOWER: &str = "org.freedesktop.UPower";
 const UPOWER_DEVICE: &str = "org.freedesktop.UPower.Device";
+const MOUSE_PATH_PREFIX: &str = "/org/freedesktop/UPower/devices/mouse_";
+const MOUSE_KIND: u32 = 5;
 const BLUEZ: &str = "org.bluez";
 
 fn openrazer(bus: &Connection) -> Option<Reading> {
-    let mut serials: Vec<String> = proxy(bus, OPENRAZER, "/org/razer", "razer.devices")?
-        .call("getDevices", &())
-        .ok()?;
+    let devices = proxy(bus, OPENRAZER, "/org/razer", "razer.devices")?
+        .call_method("getDevices", &())
+        .ok()?
+        .body();
+    let mut serials: Vec<&str> = devices.deserialize().ok()?;
 
     serials.sort_unstable();
     serials.iter().find_map(|serial| {
         let path = format!("/org/razer/device/{serial}");
         let misc = proxy(bus, OPENRAZER, &path, RAZER_DEVICE)?;
-        let kind: String = misc.call("getDeviceType", &()).ok()?;
-        if kind != "mouse" {
+        let kind = misc.call_method("getDeviceType", &()).ok()?.body();
+        if kind.deserialize::<&str>().ok()? != "mouse" {
             return None;
         }
 
@@ -81,25 +85,33 @@ fn openrazer(bus: &Connection) -> Option<Reading> {
 }
 
 fn upower(bus: &Connection) -> Option<Reading> {
-    let mut paths: Vec<OwnedObjectPath> = proxy(bus, UPOWER, "/org/freedesktop/UPower", UPOWER)?
-        .call("EnumerateDevices", &())
-        .ok()?;
-    paths.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
+    let devices = proxy(bus, UPOWER, "/org/freedesktop/UPower", UPOWER)?
+        .call_method("EnumerateDevices", &())
+        .ok()?
+        .body();
+    let mut paths: Vec<ObjectPath<'_>> = devices.deserialize().ok()?;
+    paths.sort_unstable();
     paths.iter().find_map(|path| {
         let properties = proxy(
             bus,
             UPOWER,
             path.as_str(),
             "org.freedesktop.DBus.Properties",
-        )?
-        .call("GetAll", &(UPOWER_DEVICE,))
-        .ok()?;
-        upower_reading(&properties)
+        )?;
+        // UPower normally names devices <kind>_<native path>. Use that only
+        // as a hint to request just Type on likely non-mice. A reclassified
+        // device can still be a mouse even if its path says "battery".
+        if !path.as_str().starts_with(MOUSE_PATH_PREFIX) {
+            let kind: OwnedValue = properties.call("Get", &(UPOWER_DEVICE, "Type")).ok()?;
+            if u32::try_from(kind).ok()? != MOUSE_KIND {
+                return None;
+            }
+        }
+        upower_reading(&properties.call("GetAll", &(UPOWER_DEVICE,)).ok()?)
     })
 }
 
 fn upower_reading(properties: &Properties) -> Option<Reading> {
-    const MOUSE_KIND: u32 = 5;
     const EXACT_PERCENTAGE: u32 = 1;
 
     if get::<u32>(properties, "Type").ok()? != Some(MOUSE_KIND)
@@ -153,10 +165,15 @@ fn bluez(bus: &Connection) -> Option<Reading> {
 fn bluez_reading(device: &Properties, battery: &Properties) -> Option<Reading> {
     let appearance = get::<u16>(device, "Appearance").ok()?.unwrap_or(0);
     let class = get::<u32>(device, "Class").ok()?.unwrap_or(0);
-    // HID Mouse appearance or a Classic Bluetooth pointing peripheral.
-    if get::<bool>(device, "Connected").ok()? != Some(true)
-        || !(appearance == 0x03c2 || (appearance == 0 && class & 0x1fc0 == 0x0580))
-    {
+    // A dual-mode mouse can advertise generic HID over LE and identify
+    // itself as a pointing device only in its Classic Bluetooth class.
+    // Check the minor class too so digitizer tablets don't match.
+    let mouse = match appearance {
+        0x03c2 => true,
+        0 | 0x03c0 => class & 0x1ffc == 0x0580,
+        _ => false,
+    };
+    if !mouse || get::<bool>(device, "Connected").ok()? != Some(true) {
         return None;
     }
 
@@ -247,6 +264,28 @@ mod tests {
         device.insert("Class".into(), (0x0580_u32).into());
         assert!(bluez_reading(&device, &battery).is_some());
         device.insert("Connected".into(), (false).into());
+        assert!(bluez_reading(&device, &battery).is_none());
+    }
+
+    #[test]
+    fn generic_hid_appearance_needs_a_mouse_class() {
+        let mut device = Properties::from([
+            ("Connected".into(), true.into()),
+            ("Appearance".into(), 0x03c0_u16.into()),
+        ]);
+        let battery = Properties::from([("Percentage".into(), 64_u8.into())]);
+        assert!(bluez_reading(&device, &battery).is_none());
+        for class in [0x0540_u32, 0x0594, 0x05c0] {
+            // Keyboard, digitizer tablet and combined keyboard/pointing device.
+            device.insert("Class".into(), class.into());
+            assert!(bluez_reading(&device, &battery).is_none());
+        }
+        device.insert("Class".into(), 0x002580_u32.into());
+        assert_eq!(bluez_reading(&device, &battery).unwrap().percent, 64);
+        device.insert("Appearance".into(), 0x03c1_u16.into());
+        assert!(bluez_reading(&device, &battery).is_none());
+        device.remove("Appearance");
+        device.insert("Class".into(), 0x0594_u32.into());
         assert!(bluez_reading(&device, &battery).is_none());
     }
 }

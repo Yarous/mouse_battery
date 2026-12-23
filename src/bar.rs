@@ -4,9 +4,11 @@ pub use i3::wrap_i3bar;
 
 use std::{
     io::{self, Write},
-    thread,
+    os::fd::AsFd,
+    time::Duration,
 };
 
+use rustix::event::{PollFd, PollFlags, poll};
 use serde_json::{Value, json};
 
 use crate::{POLL_INTERVAL, Result, battery};
@@ -114,6 +116,21 @@ pub fn once(format: Format) -> Result<()> {
     Ok(())
 }
 
+// Sleep until the next poll or a panel disconnect. This also covers quiet
+// i3bar streams that might never issue another write to a closed pipe.
+fn wait_for_poll(output: &impl AsFd, interval: Duration) -> io::Result<()> {
+    let mut fds = [PollFd::new(output, PollFlags::empty())];
+    let timeout = interval.try_into().expect("short battery poll interval");
+    rustix::io::retry_on_intr(|| poll(&mut fds, Some(&timeout)))?;
+    if fds[0].revents().contains(PollFlags::NVAL) {
+        return Err(rustix::io::Errno::BADF.into());
+    }
+    if fds[0].revents().intersects(PollFlags::HUP | PollFlags::ERR) {
+        return Err(io::ErrorKind::BrokenPipe.into());
+    }
+    Ok(())
+}
+
 pub fn watch(format: Format) -> Result<()> {
     let mut out = io::stdout().lock();
     let mut reader = battery::Reader::default();
@@ -125,7 +142,7 @@ pub fn watch(format: Format) -> Result<()> {
     }
     loop {
         let status = Status::read(&mut reader);
-        // Keep the heartbeat for quiet panels and broken pipe detection.
+        // Keep the heartbeat for quiet panels, reusing unchanged output.
         if previous.as_ref() != Some(&status) {
             line = format.render(&status);
             previous = Some(status);
@@ -135,13 +152,24 @@ pub fn watch(format: Format) -> Result<()> {
         if matches!(format, Format::I3) {
             separator = ",";
         }
-        thread::sleep(POLL_INTERVAL);
+        wait_for_poll(&out, POLL_INTERVAL)?;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quiet_output_detects_a_disconnected_panel_without_writing() {
+        let (reader, writer) = io::pipe().unwrap();
+        wait_for_poll(&writer, Duration::ZERO).unwrap();
+        drop(reader);
+        assert_eq!(
+            wait_for_poll(&writer, Duration::ZERO).unwrap_err().kind(),
+            io::ErrorKind::BrokenPipe
+        );
+    }
 
     #[test]
     fn json_reports_missing_values_and_escapes_only_waybar_markup() {

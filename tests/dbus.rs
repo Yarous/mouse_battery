@@ -8,7 +8,7 @@ use std::{
         mpsc,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use zbus::{blocking::connection::Builder, fdo::ObjectManager, zvariant::ObjectPath};
@@ -93,12 +93,31 @@ impl RazerBattery {
     }
 }
 
-struct UPower;
+struct UPower(&'static [&'static str]);
 
 #[zbus::interface(name = "org.freedesktop.UPower")]
 impl UPower {
     fn enumerate_devices(&self) -> Vec<ObjectPath<'static>> {
-        vec![ObjectPath::try_from(UPOWER_MOUSE).unwrap()]
+        self.0
+            .iter()
+            .map(|&path| ObjectPath::try_from(path).unwrap())
+            .collect()
+    }
+}
+
+struct LaptopBattery(Arc<AtomicBool>);
+
+#[zbus::interface(name = "org.freedesktop.UPower.Device")]
+impl LaptopBattery {
+    #[zbus(property, name = "Type")]
+    fn device_type(&self) -> u32 {
+        2
+    }
+
+    #[zbus(property)]
+    fn percentage(&self) -> f64 {
+        self.0.store(true, Ordering::Relaxed);
+        98.0
     }
 }
 
@@ -189,6 +208,31 @@ fn with_bus(check: impl FnOnce(&str, &mut Command) -> TestResult) -> TestResult 
 }
 
 #[test]
+fn upower_skips_unrelated_properties_and_checks_the_actual_type() -> TestResult {
+    const BATTERY: &str = "/org/freedesktop/UPower/devices/battery_BAT0";
+    const RECLASSIFIED: &str = "/org/freedesktop/UPower/devices/battery_hidpp";
+
+    with_bus(|address, command| {
+        let queried = Arc::new(AtomicBool::new(false));
+        let _upower = Builder::address(address)?
+            .name("org.freedesktop.UPower")?
+            .serve_at(
+                "/org/freedesktop/UPower",
+                UPower(&[UPOWER_MOUSE, RECLASSIFIED, BATTERY]),
+            )?
+            .serve_at(BATTERY, LaptopBattery(queried.clone()))?
+            .serve_at(RECLASSIFIED, PowerMouse)?
+            .build()?;
+        let output = command.arg("--json").output()?;
+        assert!(output.status.success(), "{output:?}");
+        let reading: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(reading["model"], "Test UPower <mouse>");
+        assert!(!queried.load(Ordering::Relaxed));
+        Ok(())
+    })
+}
+
+#[test]
 fn prefers_upower_then_bluez_then_openrazer() -> TestResult {
     with_bus(|address, command| {
         let slow = Arc::new(AtomicBool::new(false));
@@ -200,7 +244,7 @@ fn prefers_upower_then_bluez_then_openrazer() -> TestResult {
             .build()?;
         let upower = Builder::address(address)?
             .name("org.freedesktop.UPower")?
-            .serve_at("/org/freedesktop/UPower", UPower)?
+            .serve_at("/org/freedesktop/UPower", UPower(&[UPOWER_MOUSE]))?
             .build()?;
         let _razer = Builder::address(address)?
             .name("org.razer")?
@@ -256,7 +300,7 @@ fn tray_registers_and_displays_the_battery_on_a_private_bus() -> TestResult {
         let host = Builder::address(address)?
             .method_timeout(Duration::from_secs(3))
             .name("org.freedesktop.UPower")?
-            .serve_at("/org/freedesktop/UPower", UPower)?
+            .serve_at("/org/freedesktop/UPower", UPower(&[UPOWER_MOUSE]))?
             .serve_at(UPOWER_MOUSE, PowerMouse)?
             .name("org.kde.StatusNotifierWatcher")?
             .serve_at("/StatusNotifierWatcher", Watcher(send))?
@@ -294,7 +338,7 @@ fn streaming_panels_follow_device_changes_on_the_same_connection() -> TestResult
     with_bus(|address, command| {
         let upower = Builder::address(address)?
             .name("org.freedesktop.UPower")?
-            .serve_at("/org/freedesktop/UPower", UPower)?
+            .serve_at("/org/freedesktop/UPower", UPower(&[UPOWER_MOUSE]))?
             .serve_at(UPOWER_MOUSE, PowerMouse)?
             .build()?;
         let _bluez = Builder::address(address)?
@@ -331,15 +375,36 @@ fn streaming_panels_follow_device_changes_on_the_same_connection() -> TestResult
 }
 
 #[test]
-fn text_stream_writes_a_plain_label_immediately() -> TestResult {
+fn text_stream_writes_immediately_and_stops_when_the_panel_disconnects() -> TestResult {
     with_bus(|address, command| {
         let _upower = Builder::address(address)?
             .name("org.freedesktop.UPower")?
-            .serve_at("/org/freedesktop/UPower", UPower)?
+            .serve_at("/org/freedesktop/UPower", UPower(&[UPOWER_MOUSE]))?
             .serve_at(UPOWER_MOUSE, PowerMouse)?
             .build()?;
-        let (_watch, output) = stream_lines(command.args(["--watch", "--text"]))?;
-        assert_eq!(output.recv_timeout(Duration::from_secs(5))?, "Mouse 50% ⚡");
+        let mut watch = Daemon(
+            command
+                .args(["--watch", "--text"])
+                .stdout(Stdio::piped())
+                .spawn()?,
+        );
+        let stdout = watch.0.stdout.take().unwrap();
+        let (send, output) = mpsc::channel();
+        thread::spawn(move || {
+            // Drop the read end immediately after the first update.
+            let line = BufReader::new(stdout).lines().next();
+            let _ = send.send(line);
+        });
+        assert_eq!(
+            output.recv_timeout(Duration::from_secs(5))?.unwrap()?,
+            "Mouse 50% ⚡"
+        );
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while watch.0.try_wait()?.is_none() {
+            assert!(Instant::now() < deadline, "stream outlived the panel");
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(watch.0.wait()?.success());
         Ok(())
     })
 }

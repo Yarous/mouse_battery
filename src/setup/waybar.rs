@@ -4,11 +4,11 @@ use jsonc_parser::{
 };
 use serde_json::json;
 
-use super::{Position, shell_quote};
+use super::{Position, panel_command_streams, shell_quote};
 use crate::Result;
 
 const MODULE: &str = "custom/mouse-battery";
-const WATCH_ARGS: &str = " --watch --waybar";
+const OUTPUT: &str = " --waybar";
 
 pub struct Config {
     doc: CstRootNode,
@@ -141,7 +141,7 @@ fn check_unique(object: &CstObject, relevant: impl Fn(&str) -> bool) -> Result<(
 }
 
 fn watch_command(binary: &str) -> String {
-    format!("exec {}{WATCH_ARGS}", shell_quote(binary))
+    format!("exec {} --watch{OUTPUT}", shell_quote(binary))
 }
 
 fn update_module(module: &CstObject, binary: &str) -> Result<()> {
@@ -158,15 +158,19 @@ fn update_module(module: &CstObject, binary: &str) -> Result<()> {
     if scheduled && restart {
         return Err("Waybar restart-interval conflicts with interval or signal.".into());
     }
-    let watch = !scheduled
-        && module
-            .get("exec")
-            .and_then(|prop| prop.value()?.as_string_lit()?.decoded_value().ok())
-            .is_some_and(|cmd| cmd.ends_with(WATCH_ARGS));
+    let watch = if let Some(property) = module.get("exec") {
+        let command = property
+            .value()
+            .and_then(|value| value.as_string_lit()?.decoded_value().ok())
+            .ok_or("The Waybar exec setting is not a string.")?;
+        panel_command_streams(&command, OUTPUT)? && !scheduled
+    } else {
+        false
+    };
     let command = if watch {
         watch_command(binary)
     } else {
-        format!("{} --waybar", shell_quote(binary))
+        format!("{}{OUTPUT}", shell_quote(binary))
     };
     for (key, value) in [("exec", command.as_str()), ("return-type", "json")] {
         if let Some(property) = module.get(key) {
@@ -294,6 +298,9 @@ mod tests {
         for conflicting in [
             r#"{ "modules-right": [], "modules-right": ["clock"] }"#,
             r#"{ "custom/mouse-battery": { "exec": "a", "exec": "b" } }"#,
+            r#"{ "custom/mouse-battery": { "exec": 42 } }"#,
+            r#"{ "custom/mouse-battery": { "exec": "old --waybar | jq ." } }"#,
+            r#"{ "custom/mouse-battery": { "exec": "'hook' && 'old' --watch --waybar", "interval": 10 } }"#,
             r#"{ "custom/mouse-battery": { "interval": 5, "restart-interval": 5 } }"#,
             r#"{ "custom/mouse-battery": { "restart-interval": 5, "restart-interval": 15 } }"#,
         ] {

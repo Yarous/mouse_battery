@@ -155,12 +155,9 @@ impl ProcessInfo {
                     return None;
                 }
                 let args = fs::read(path.join("cmdline")).ok()?;
-                let args: Vec<_> = std::str::from_utf8(&args)
-                    .ok()?
-                    .split_terminator('\0')
-                    .map(str::to_owned)
-                    .collect();
-                let program = Path::new(args.first()?).file_name()?.to_str()?;
+                // Only allocate argument strings for matching panels.
+                let args = std::str::from_utf8(&args).ok()?.split_terminator('\0');
+                let program = Path::new(args.clone().next()?).file_name()?.to_str()?;
                 if Panel::BARS
                     .iter()
                     .all(|panel| !panel.programs().contains(&program))
@@ -169,7 +166,7 @@ impl ProcessInfo {
                 }
                 Some(Self {
                     pid,
-                    args,
+                    args: args.map(str::to_owned).collect(),
                     directory: fs::read_link(path.join("cwd")).ok()?,
                 })
             })
@@ -818,4 +815,32 @@ fn manual(session: &Session, panel: Panel) {
 
 fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+// Setup replaces a module's executable. Recognize a single literal path and
+// our flags so an existing pipeline or config reference is never discarded.
+fn panel_command_streams(command: &str, output: &str) -> Result<bool> {
+    let command = command.trim();
+    let command = command
+        .strip_prefix("exec ")
+        .unwrap_or(command)
+        .trim_start();
+    let command = command.strip_suffix(output).unwrap_or(command).trim_end();
+    let streaming = command.strip_suffix(" --watch");
+    let path = streaming.unwrap_or(command).trim_end();
+    let literal = if let Some(inner) = path.strip_prefix('\'').and_then(|p| p.strip_suffix('\'')) {
+        // shell_quote escapes an apostrophe by closing and reopening quotes.
+        inner.split("'\\''").all(|part| !part.contains('\''))
+    } else if let Some(inner) = path.strip_prefix('"').and_then(|p| p.strip_suffix('"')) {
+        !inner.contains(['"', '\\', '$', '`'])
+    } else {
+        !path.is_empty()
+            && path
+                .chars()
+                .all(|ch| ch.is_alphanumeric() || "/._-:@+%".contains(ch))
+    };
+    if !literal {
+        return Err("The existing mouse-battery module uses a custom command. Update its exec setting manually.".into());
+    }
+    Ok(streaming.is_some())
 }
