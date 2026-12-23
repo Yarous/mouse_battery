@@ -1,18 +1,31 @@
 [package]
 name = "mouse-battery"
-version = "0.4.1"
+version = "0.4.2"
 edition = "2024"
 rust-version = "1.88"
 description = "Wireless mouse battery indicator for Linux desktops and status bars"
 license = "GPL-3.0-only"
 
+[workspace]
+members = ["crates/hidraw-udev"]
+default-members = [".", "crates/hidraw-udev"]
+
+# Keep hidapi's native Linux protocol handling while avoiding recursive sysfs scans.
+[patch.crates-io]
+basic-udev = { path = "crates/hidraw-udev" }
+
 [dependencies]
+async-io = "2"
+futures-lite = "2"
 hidapi = { version = "2.6.7", default-features = false, features = ["linux-native-basic-udev"] }
 jsonc-parser = { version = "0.34.2", features = ["cst"] }
-ksni = { version = "0.3.8", default-features = false, features = ["async-io", "ayatana", "blocking"] }
-serde_json = "1"
+ksni = { version = "0.3.9", default-features = false, features = ["async-io", "ayatana"] }
+serde_json = { version = "1", features = ["raw_value"] }
 tempfile = "3"
 zbus = "5.19"
 
 [profile.release]
 strip = "symbols"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1

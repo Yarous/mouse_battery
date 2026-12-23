@@ -86,8 +86,8 @@ impl Link<'_> {
             let Some(feature) = name_feature else {
                 return Ok(None);
             };
-            let kind = self.request(slot, feature, 2, &[])?;
-            if !matches!(kind.as_deref(), Some([3..=5, ..])) {
+            let kind = self.request(slot, feature, 2, &[], first_byte)?;
+            if !matches!(kind, Some(3..=5)) {
                 return Ok(None);
             }
         }
@@ -100,8 +100,8 @@ impl Link<'_> {
             let Some(feature) = self.feature(slot, id)? else {
                 continue;
             };
-            let data = self.request(slot, feature, command, &[])?;
-            let reading = data.as_deref().and_then(|data| parse_battery(id, data));
+            let reading =
+                self.request(slot, feature, command, &[], |data| parse_battery(id, data))?;
             if let Some(reading) = reading {
                 let name = name_feature.and_then(|feature| self.name(slot, feature).ok().flatten());
                 return Ok(Some((name, reading)));
@@ -111,11 +111,10 @@ impl Link<'_> {
     }
 
     fn read_legacy_mouse(&mut self, slot: u8, product: u16) -> Result<Option<MouseBattery>> {
-        let paired = self.exchange(0xff, 0x83, 0xb5, &[0x20 + slot - 1])?;
-        let is_mouse = paired
-            .as_ref()
-            .and_then(|data| data.get(7))
-            .is_some_and(|kind| matches!(kind & 0x0f, 2 | 8));
+        let kind = self.exchange(0xff, 0x83, 0xb5, &[0x20 + slot - 1], |data| {
+            data.get(7).copied()
+        })?;
+        let is_mouse = kind.is_some_and(|kind| matches!(kind & 0x0f, 2 | 8));
         let mx_revolution = product == 0xc525 && slot == 1;
         if !is_mouse && !mx_revolution {
             return Ok(None);
@@ -124,23 +123,18 @@ impl Link<'_> {
             return Ok(None);
         };
         let name = self
-            .exchange(0xff, 0x83, 0xb5, &[0x40 + slot - 1])
+            .exchange(0xff, 0x83, 0xb5, &[0x40 + slot - 1], parse_codename)
             .ok()
-            .flatten();
-        let name = name
-            .as_deref()
-            .and_then(parse_codename)
+            .flatten()
             .or_else(|| mx_revolution.then(|| "Logitech MX Revolution".into()));
         Ok(Some((name, reading)))
     }
 
     fn read_registers(&self, slot: u8) -> Result<Option<Charge>> {
         for register in [0x0d, 0x07] {
-            let reply = self.exchange(slot, 0x81, register, &[])?;
-            if let Some(reading) = reply
-                .as_deref()
-                .and_then(|reply| parse_register(register, reply))
-            {
+            if let Some(reading) = self.exchange(slot, 0x81, register, &[], |data| {
+                parse_register(register, data)
+            })? {
                 return Ok(Some(reading));
             }
         }
@@ -148,53 +142,60 @@ impl Link<'_> {
     }
 
     fn feature(&mut self, slot: u8, id: u16) -> Result<Option<u8>> {
-        let reply = self.request(slot, 0, 0, &id.to_be_bytes())?;
-        Ok(reply
-            .and_then(|data| data.first().copied())
+        Ok(self
+            .request(slot, 0, 0, &id.to_be_bytes(), first_byte)?
             .filter(|index| *index != 0))
     }
 
     fn name(&mut self, slot: u8, feature: u8) -> Result<Option<String>> {
         let Some(length) = self
-            .request(slot, feature, 0, &[])?
-            .and_then(|data| data.first().copied())
+            .request(slot, feature, 0, &[], first_byte)?
             .filter(|len| (1..=64).contains(len))
         else {
             return Ok(None);
         };
-        let mut bytes = Vec::with_capacity(usize::from(length));
-        while bytes.len() < usize::from(length) {
-            let Some(chunk) = self.request(slot, feature, 1, &[bytes.len() as u8])? else {
-                return Ok(None);
-            };
-            if chunk.is_empty() {
+        let length = usize::from(length);
+        let mut bytes = Vec::with_capacity(length);
+        while bytes.len() < length {
+            let received = self.request(slot, feature, 1, &[bytes.len() as u8], |chunk| {
+                let count = chunk.len().min(length - bytes.len());
+                bytes.extend_from_slice(&chunk[..count]);
+                (count > 0).then_some(())
+            })?;
+            if received.is_none() {
                 return Ok(None);
             }
-            bytes.extend_from_slice(&chunk);
         }
-        bytes.truncate(usize::from(length));
         Ok(String::from_utf8(bytes)
             .ok()
             .filter(|name| !name.trim().is_empty() && !name.contains('\0')))
     }
 
-    fn request(
+    fn request<T>(
         &mut self,
         slot: u8,
         feature: u8,
         command: u8,
         args: &[u8],
-    ) -> Result<Option<Vec<u8>>> {
+        decode: impl FnMut(&[u8]) -> Option<T>,
+    ) -> Result<Option<T>> {
         self.software_id = if self.software_id == 0x0f {
             0x0c
         } else {
             self.software_id + 1
         };
         let selector = command << 4 | self.software_id;
-        self.exchange(slot, feature, selector, args)
+        self.exchange(slot, feature, selector, args, decode)
     }
 
-    fn exchange(&self, slot: u8, index: u8, selector: u8, args: &[u8]) -> Result<Option<Vec<u8>>> {
+    fn exchange<T>(
+        &self,
+        slot: u8,
+        index: u8,
+        selector: u8,
+        args: &[u8],
+        mut decode: impl FnMut(&[u8]) -> Option<T>,
+    ) -> Result<Option<T>> {
         let mut frame = [0; LONG_REPORT];
         frame[..4].copy_from_slice(&[self.report_id, slot, index, selector]);
         frame[4..4 + args.len()].copy_from_slice(args);
@@ -207,14 +208,18 @@ impl Link<'_> {
             return Err("Incomplete HID++ request".into());
         }
         Ok(input(self.device, Duration::from_millis(180), |reply| {
-            parse_reply(frame, reply)
+            parse_reply(frame, reply).map(|payload| payload.and_then(&mut decode))
         })?
         .flatten())
     }
 }
 
+fn first_byte(data: &[u8]) -> Option<u8> {
+    data.first().copied()
+}
+
 // Ignore unrelated frames (None), but stop waiting on a matching error (Some(None)).
-fn parse_reply(request: &[u8], reply: &[u8]) -> Option<Option<Vec<u8>>> {
+fn parse_reply<'a>(request: &[u8], reply: &'a [u8]) -> Option<Option<&'a [u8]>> {
     let [_, slot, index, selector, args @ ..] = request else {
         return None;
     };
@@ -235,7 +240,7 @@ fn parse_reply(request: &[u8], reply: &[u8]) -> Option<Option<Vec<u8>>> {
             if (*slot, *index, *selector) == (0xff, 0x83, 0xb5) && payload.first() != args.first() {
                 return None;
             }
-            Some(Some(payload.to_vec()))
+            Some(Some(payload))
         }
         _ => None,
     }
@@ -354,10 +359,7 @@ mod tests {
         let request = [0x10, 0xff, 0x83, 0xb5, 0x21, 0, 0];
         let mut reply = [0; LONG_REPORT];
         reply[..5].copy_from_slice(&[0x11, 0xff, 0x83, 0xb5, 0x21]);
-        assert_eq!(
-            parse_reply(&request, &reply),
-            Some(Some(reply[4..].to_vec()))
-        );
+        assert_eq!(parse_reply(&request, &reply), Some(Some(&reply[4..])));
         assert_eq!(parse_reply(&request, &reply[..12]), None);
         reply[4] = 0x20;
         assert_eq!(parse_reply(&request, &reply), None);
@@ -369,7 +371,7 @@ mod tests {
     fn ignores_unrelated_hidpp_frames_and_stops_on_matching_errors() {
         let request = [0x10, 2, 3, 0x1c, 0, 0, 0];
         let reply = [0x10, 2, 3, 0x1c, 62, 0, 1];
-        assert_eq!(parse_reply(&request, &reply), Some(Some(vec![62, 0, 1])));
+        assert_eq!(parse_reply(&request, &reply), Some(Some(&reply[4..])));
         assert_eq!(parse_reply(&request, &reply[..6]), None);
         let mut error = [0x10, 1, 0x8f, 3, 0x1c, 1, 0];
         assert_eq!(parse_reply(&request, &error), None);

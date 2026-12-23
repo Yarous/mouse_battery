@@ -19,6 +19,11 @@ jobs:
       - run: sh packaging/build-release.sh "$GITHUB_REF_NAME"
         env:
           RUSTUP_TOOLCHAIN: stable
+      - name: Check release checksums and run the packaged x86-64 binary
+        run: |
+          (cd target/distribution && sha256sum -c SHA256SUMS)
+          tar -xzf target/distribution/mouse-battery-x86_64-linux.tar.gz -C "$RUNNER_TEMP" mouse-battery
+          sh packaging/test-install.sh "$RUNNER_TEMP/mouse-battery"
       - name: Publish packages and installer
         run: gh release create "$GITHUB_REF_NAME" target/distribution/* --verify-tag --generate-notes
         env:

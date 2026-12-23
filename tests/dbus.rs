@@ -1,12 +1,24 @@
 use std::{
     io::{self, BufRead, BufReader},
+    os::unix::net::UnixListener,
     process::{Child, Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread,
+    time::Duration,
 };
 
 use zbus::{blocking::connection::Builder, fdo::ObjectManager, zvariant::ObjectPath};
 
 const BLUEZ_MOUSE: &str = "/org/bluez/hci0/dev_00_11_22_33_44_55";
 const UPOWER_MOUSE: &str = "/org/freedesktop/UPower/devices/mouse_test";
+const RAZER_MOUSE: &str = "/org/razer/device/TEST";
+const BINARY: &str = env!("CARGO_BIN_EXE_mouse-battery");
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 struct BluetoothMouse;
 
@@ -28,13 +40,56 @@ impl BluetoothMouse {
     }
 }
 
-struct BluetoothBattery;
+struct BluetoothBattery(Arc<AtomicBool>);
 
 #[zbus::interface(name = "org.bluez.Battery1")]
 impl BluetoothBattery {
     #[zbus(property)]
-    fn percentage(&self) -> u8 {
+    async fn percentage(&self) -> u8 {
+        if self.0.load(Ordering::Relaxed) {
+            async_io::Timer::after(Duration::from_secs(3)).await;
+        }
         73
+    }
+}
+
+struct RazerDevices;
+
+#[zbus::interface(name = "razer.devices")]
+impl RazerDevices {
+    #[zbus(name = "getDevices")]
+    fn devices(&self) -> Vec<&str> {
+        vec!["MISSING", "TEST"]
+    }
+}
+
+struct RazerMouse;
+
+#[zbus::interface(name = "razer.device.misc")]
+impl RazerMouse {
+    #[zbus(name = "getDeviceType")]
+    fn device_type(&self) -> &str {
+        "mouse"
+    }
+
+    #[zbus(name = "getDeviceName")]
+    fn device_name(&self) -> &str {
+        "Test Razer mouse"
+    }
+}
+
+struct RazerBattery;
+
+#[zbus::interface(name = "razer.device.power")]
+impl RazerBattery {
+    #[zbus(name = "getBattery")]
+    fn battery(&self) -> f64 {
+        82.3
+    }
+
+    #[zbus(name = "isCharging")]
+    fn charging(&self) -> bool {
+        false
     }
 }
 
@@ -53,7 +108,7 @@ struct PowerMouse;
 impl PowerMouse {
     #[zbus(property)]
     fn model(&self) -> &str {
-        "Test UPower mouse"
+        "Test UPower <mouse>"
     }
 
     #[zbus(property, name = "Type")]
@@ -82,7 +137,30 @@ impl Drop for Daemon {
 }
 
 #[test]
-fn prefers_upower_and_falls_back_to_bluez() -> Result<(), Box<dyn std::error::Error>> {
+fn times_out_when_the_bus_accepts_but_never_authenticates() -> io::Result<()> {
+    let dir = tempfile::tempdir_in("/tmp")?;
+    let path = dir.path().join("bus");
+    let _listener = UnixListener::bind(&path)?;
+    let (send, receive) = mpsc::channel();
+    thread::spawn(move || {
+        let result = Command::new(BINARY)
+            .arg("--tray")
+            .env(
+                "DBUS_SESSION_BUS_ADDRESS",
+                format!("unix:path={}", path.display()),
+            )
+            .output();
+        let _ = send.send(result);
+    });
+    let output = receive
+        .recv_timeout(Duration::from_secs(5))
+        .expect("D-Bus handshake hung")?;
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("timed out"));
+    Ok(())
+}
+
+fn with_bus(check: impl FnOnce(&str, &mut Command) -> TestResult) -> TestResult {
     let dir = tempfile::tempdir_in("/tmp")?;
     let mut daemon = match Command::new("dbus-daemon")
         .args(["--session", "--nofork", "--print-address=1"])
@@ -102,39 +180,166 @@ fn prefers_upower_and_falls_back_to_bluez() -> Result<(), Box<dyn std::error::Er
     let address = address.trim();
     assert!(address.starts_with("unix:"));
 
-    let _bluez = Builder::address(address)?
-        .name("org.bluez")?
-        .serve_at(BLUEZ_MOUSE, BluetoothMouse)?
-        .serve_at(BLUEZ_MOUSE, BluetoothBattery)?
-        .serve_at("/", ObjectManager)?
-        .build()?;
-    let upower = Builder::address(address)?
-        .name("org.freedesktop.UPower")?
-        .serve_at("/org/freedesktop/UPower", UPower)?
-        .build()?;
-    // Prevent session service activation even if both system lookups regress.
-    let offline = format!("unix:path={}/offline", dir.path().display());
-    let read = || {
-        let output = Command::new(env!("CARGO_BIN_EXE_mouse-battery"))
-            .env("DBUS_SYSTEM_BUS_ADDRESS", address)
-            .env("DBUS_SESSION_BUS_ADDRESS", &offline)
-            .arg("--json")
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
-    };
+    let mut command = Command::new(BINARY);
+    command
+        .env("DBUS_SYSTEM_BUS_ADDRESS", address)
+        .env("DBUS_SESSION_BUS_ADDRESS", address)
+        .env("XDG_RUNTIME_DIR", dir.path());
+    check(address, &mut command)
+}
 
-    // A device may disappear between UPower's EnumerateDevices and GetAll.
-    let bluetooth = read();
-    assert_eq!(bluetooth["model"], "Test Bluetooth mouse");
-    assert_eq!(bluetooth["percent"], 73);
-    assert!(bluetooth["charging"].is_null());
+#[test]
+fn prefers_upower_then_bluez_then_openrazer() -> TestResult {
+    with_bus(|address, command| {
+        let slow = Arc::new(AtomicBool::new(false));
+        let _bluez = Builder::address(address)?
+            .name("org.bluez")?
+            .serve_at(BLUEZ_MOUSE, BluetoothMouse)?
+            .serve_at(BLUEZ_MOUSE, BluetoothBattery(slow.clone()))?
+            .serve_at("/", ObjectManager)?
+            .build()?;
+        let upower = Builder::address(address)?
+            .name("org.freedesktop.UPower")?
+            .serve_at("/org/freedesktop/UPower", UPower)?
+            .build()?;
+        let _razer = Builder::address(address)?
+            .name("org.razer")?
+            .serve_at("/org/razer", RazerDevices)?
+            .serve_at(RAZER_MOUSE, RazerMouse)?
+            .serve_at(RAZER_MOUSE, RazerBattery)?
+            .build()?;
+        command.arg("--json");
+        let mut read = || {
+            let output = command.output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+        };
 
-    upower.object_server().at(UPOWER_MOUSE, PowerMouse)?;
-    let power = read();
-    assert_eq!(power["model"], "Test UPower mouse");
-    assert_eq!(power["percent"], 50);
-    assert_eq!(power["charging"], true);
-    Ok(())
+        // A device may disappear between UPower's EnumerateDevices and GetAll.
+        let bluetooth = read();
+        assert_eq!(bluetooth["model"], "Test Bluetooth mouse");
+        assert_eq!(bluetooth["percent"], 73);
+        assert!(bluetooth["charging"].is_null());
+
+        upower.object_server().at(UPOWER_MOUSE, PowerMouse)?;
+        let power = read();
+        assert_eq!(power["model"], "Test UPower <mouse>");
+        assert_eq!(power["percent"], 50);
+        assert_eq!(power["charging"], true);
+
+        // GetManagedObjects would still return a valid mouse, but too late.
+        upower
+            .object_server()
+            .remove::<PowerMouse, _>(UPOWER_MOUSE)?;
+        slow.store(true, Ordering::Relaxed);
+        let razer = read();
+        assert_eq!(razer["model"], "Test Razer mouse");
+        assert_eq!(razer["percent"], 82);
+        assert_eq!(razer["charging"], false);
+        Ok(())
+    })
+}
+
+struct Watcher(mpsc::Sender<String>);
+
+#[zbus::interface(name = "org.kde.StatusNotifierWatcher")]
+impl Watcher {
+    fn register_status_notifier_item(&self, service: &str) {
+        let _ = self.0.send(service.to_owned());
+    }
+}
+
+#[test]
+fn tray_registers_and_displays_the_battery_on_a_private_bus() -> TestResult {
+    with_bus(|address, command| {
+        let (send, receive) = mpsc::channel();
+        let host = Builder::address(address)?
+            .method_timeout(Duration::from_secs(3))
+            .name("org.freedesktop.UPower")?
+            .serve_at("/org/freedesktop/UPower", UPower)?
+            .serve_at(UPOWER_MOUSE, PowerMouse)?
+            .name("org.kde.StatusNotifierWatcher")?
+            .serve_at("/StatusNotifierWatcher", Watcher(send))?
+            .build()?;
+        let _tray = Daemon(command.arg("--tray").spawn()?);
+        let service = receive.recv_timeout(Duration::from_secs(5))?;
+        let item = zbus::blocking::Proxy::new(
+            &host,
+            service.as_str(),
+            "/StatusNotifierItem",
+            "org.kde.StatusNotifierItem",
+        )?;
+        let label: String = item.get_property("XAyatanaLabel")?;
+        assert_eq!(label, "50%");
+        Ok(())
+    })
+}
+
+fn stream_lines(command: &mut Command) -> io::Result<(Daemon, mpsc::Receiver<String>)> {
+    let mut child = Daemon(command.stdout(Stdio::piped()).spawn()?);
+    let stdout = child.0.stdout.take().unwrap();
+    let (send, receive) = mpsc::channel();
+    thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if send.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    Ok((child, receive))
+}
+
+#[test]
+fn streaming_panels_follow_device_changes_on_the_same_connection() -> TestResult {
+    with_bus(|address, command| {
+        let upower = Builder::address(address)?
+            .name("org.freedesktop.UPower")?
+            .serve_at("/org/freedesktop/UPower", UPower)?
+            .serve_at(UPOWER_MOUSE, PowerMouse)?
+            .build()?;
+        let _bluez = Builder::address(address)?
+            .name("org.bluez")?
+            .serve_at(BLUEZ_MOUSE, BluetoothMouse)?
+            .serve_at(BLUEZ_MOUSE, BluetoothBattery(Arc::default()))?
+            .serve_at("/", ObjectManager)?
+            .build()?;
+        let (_watch, output) = stream_lines(command.args(["--watch", "--waybar"]))?;
+        let read = || {
+            let line = output.recv_timeout(Duration::from_secs(10)).unwrap();
+            serde_json::from_str::<serde_json::Value>(&line).unwrap()
+        };
+        let first = read();
+        assert_eq!(first["text"], "Mouse 50% ⚡");
+        assert_eq!(
+            first["tooltip"],
+            "Test UPower &lt;mouse&gt; (50%, charging)"
+        );
+
+        let daemon = zbus::blocking::fdo::DBusProxy::new(&upower)?;
+        let names = daemon.list_names()?;
+        upower
+            .object_server()
+            .remove::<PowerMouse, _>(UPOWER_MOUSE)?;
+        let second = read();
+        assert_eq!(second["model"], "Test Bluetooth mouse");
+        assert_eq!(second["percent"], 73);
+        let current = daemon.list_names()?;
+        assert_eq!(current.len(), names.len());
+        assert!(names.iter().all(|name| current.contains(name)));
+        Ok(())
+    })
+}
+
+#[test]
+fn text_stream_writes_a_plain_label_immediately() -> TestResult {
+    with_bus(|address, command| {
+        let _upower = Builder::address(address)?
+            .name("org.freedesktop.UPower")?
+            .serve_at("/org/freedesktop/UPower", UPower)?
+            .serve_at(UPOWER_MOUSE, PowerMouse)?
+            .build()?;
+        let (_watch, output) = stream_lines(command.args(["--watch", "--text"]))?;
+        assert_eq!(output.recv_timeout(Duration::from_secs(5))?, "Mouse 50% ⚡");
+        Ok(())
+    })
 }

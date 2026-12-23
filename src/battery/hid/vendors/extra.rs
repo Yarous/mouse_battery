@@ -7,7 +7,7 @@ use std::{
 
 use hidapi::{HidDevice, MAX_REPORT_DESCRIPTOR_SIZE};
 
-use super::{Charge, Result, charge, input, output, output_with_timeout};
+use super::{Charge, Result, charge, feature, input, output, output_with_timeout};
 
 pub(super) fn aula_580(device: &HidDevice) -> Result<Option<Charge>> {
     let mut request = [0; 33];
@@ -55,10 +55,14 @@ pub(super) fn aula_590(device: &HidDevice) -> Result<Option<Charge>> {
     request[4] = SEQUENCE.fetch_add(1, Ordering::Relaxed);
     request[8] = 3;
     feature(device, &request, 20, |frame| {
-        let payload = frame.strip_prefix(&request[..9])?;
-        let percent = *payload.get(1)? & 0x7f;
-        (percent <= 100 && payload != &request[9..]).then_some((percent, None))
+        parse_aula_590(&request, frame)
     })
+}
+
+fn parse_aula_590(request: &[u8; 41], frame: &[u8]) -> Option<Charge> {
+    let payload = frame.strip_prefix(&request[..9])?;
+    let percent = *payload.get(1)? & 0x7f;
+    (percent <= 100 && !request.starts_with(frame)).then_some((percent, None))
 }
 
 pub(super) fn aula_8k(device: &HidDevice, session: bool) -> Result<Option<Charge>> {
@@ -207,22 +211,26 @@ fn parse_darmoshark(data: &[u8]) -> Option<Charge> {
 pub(super) fn ninja_force(device: &HidDevice, product: u16) -> Result<Option<Charge>> {
     let mut request = [0; 32];
     request[..5].copy_from_slice(&[5, 0x15, 0, 0, 1]);
+    feature(device, &request, 30, |frame| {
+        parse_ninja_force(product, &request, frame)
+    })
+}
+
+fn parse_ninja_force(product: u16, request: &[u8; 32], frame: &[u8]) -> Option<Charge> {
+    if request.starts_with(frame) {
+        return None;
+    }
     let cable = matches!(product, 0xae11 | 0xac11..=0xac13);
     let sprime = !matches!(product, 0xae1c | 0xae11);
-    feature(device, &request, 30, |data| {
-        if data == request {
-            return None;
-        }
-        let data = data.get(..13)?;
-        if data[..2] != [5, 0x15] || (!cable && data[12] == 0) || data[9] > 100 {
-            return None;
-        }
-        if sprime && data[11] != 0 {
-            return Some((100, Some(false)));
-        }
-        let percent = if data[9] == 0 { 100 } else { data[9] };
-        Some((percent, Some(data[10] != 0)))
-    })
+    let data = frame.get(..13)?;
+    if data[..2] != [5, 0x15] || (!cable && data[12] == 0) || data[9] > 100 {
+        return None;
+    }
+    if sprime && data[11] != 0 {
+        return Some((100, Some(false)));
+    }
+    let percent = if data[9] == 0 { 100 } else { data[9] };
+    Some((percent, Some(data[10] != 0)))
 }
 
 pub(super) fn zowie_cw(device: &HidDevice) -> Result<Option<Charge>> {
@@ -471,25 +479,6 @@ pub(super) fn glorious(device: &HidDevice) -> Result<Option<Charge>> {
     })
 }
 
-fn feature<T>(
-    device: &HidDevice,
-    request: &[u8],
-    delay_ms: u64,
-    decode: impl Fn(&[u8]) -> Option<T>,
-) -> Result<Option<T>> {
-    device.send_feature_report(request)?;
-    for _ in 0..3 {
-        thread::sleep(Duration::from_millis(delay_ms));
-        let mut response = [0; 128];
-        response[0] = request[0];
-        let len = device.get_feature_report(&mut response[..request.len()])?;
-        if let Some(decoded) = decode(&response[..len]) {
-            return Ok(Some(decoded));
-        }
-    }
-    Ok(None)
-}
-
 fn charge_with_full(percent: u8, state: u8) -> Option<Charge> {
     (percent <= 100 && state <= 2).then_some((percent, Some(state == 1)))
 }
@@ -557,6 +546,33 @@ fn report_bits(mut items: &[u8], id: u32) -> Option<[u32; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_truncated_command_echoes_without_dropping_short_replies() {
+        let mut aula = [0; 41];
+        aula[..9].copy_from_slice(&[6, 0, 0, 0x81, 5, 0, 0, 0, 3]);
+        for len in 0..=aula.len() {
+            assert_eq!(parse_aula_590(&aula, &aula[..len]), None);
+        }
+        let mut reply = aula;
+        reply[10] = 0x80 | 75;
+        assert_eq!(parse_aula_590(&aula, &reply[..11]), Some((75, None)));
+        reply[4] += 1;
+        assert_eq!(parse_aula_590(&aula, &reply), None);
+
+        let mut ninja = [0; 32];
+        ninja[..5].copy_from_slice(&[5, 0x15, 0, 0, 1]);
+        for len in 0..=ninja.len() {
+            assert_eq!(parse_ninja_force(0xae11, &ninja, &ninja[..len]), None);
+        }
+        let mut reply = ninja;
+        reply[9] = 42;
+        assert_eq!(
+            parse_ninja_force(0xae11, &ninja, &reply[..13]),
+            Some((42, Some(false)))
+        );
+        assert_eq!(parse_ninja_force(0xae1c, &ninja, &reply), None);
+    }
 
     #[test]
     fn checks_slipstream_endpoint_and_rejects_unsolicited_frames() {

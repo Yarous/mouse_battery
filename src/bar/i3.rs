@@ -5,14 +5,14 @@ use std::{
     thread,
 };
 
-use serde_json::Value;
+use serde_json::{Value, value::RawValue};
 
 use super::Status;
 use crate::{POLL_INTERVAL, Result};
 
 enum Frame {
     Plain(String),
-    Blocks(Vec<Value>),
+    Blocks(Box<RawValue>),
 }
 
 enum Event {
@@ -42,11 +42,15 @@ pub fn wrap_i3bar(side: &str, command: &str) -> Result<()> {
     let (sender, events) = sync_channel(1);
     let poll = sender.clone();
     thread::spawn(move || send_status(input, sender));
-    let initial = Status::read();
+    let mut reader = crate::battery::Reader::default();
+    let initial = Status::read(&mut reader);
     thread::spawn(move || {
         loop {
             thread::sleep(POLL_INTERVAL);
-            if poll.send(Event::Battery(Status::read())).is_err() {
+            if poll
+                .send(Event::Battery(Status::read(&mut reader)))
+                .is_err()
+            {
                 break;
             }
         }
@@ -85,12 +89,14 @@ fn read_status(mut input: impl BufRead, sender: &SyncSender<Event>) -> Result<()
         return Ok(());
     }
 
+    // The command may wait for the click stream on stdin before writing its
+    // first array. The panel only starts that stream after seeing the header.
+    sender.send(Event::Header(header))?;
     skip_stream_bytes(&mut input, |byte| byte.is_ascii_whitespace())?;
     if input.fill_buf()?.first() != Some(&b'[') {
         return Err("Expected an i3bar array after the status command header.".into());
     }
     input.consume(1);
-    sender.send(Event::Header(header))?;
     loop {
         skip_stream_bytes(&mut input, |byte| {
             byte.is_ascii_whitespace() || byte == b','
@@ -133,6 +139,7 @@ fn forward_status(
 ) -> Result<()> {
     let mut latest = None;
     let mut separator = "";
+    let mut battery_block = None;
     loop {
         match events.recv()? {
             Event::Header(header) => {
@@ -142,7 +149,10 @@ fn forward_status(
             }
             Event::Update(frame) => latest = Some(frame),
             Event::Battery(next) if next == status => continue,
-            Event::Battery(next) => status = next,
+            Event::Battery(next) => {
+                status = next;
+                battery_block = None;
+            }
             Event::Close => {
                 writeln!(out, "]")?;
                 out.flush()?;
@@ -150,7 +160,7 @@ fn forward_status(
             }
             Event::Done(result) => return result,
         }
-        match &mut latest {
+        match &latest {
             None => continue,
             Some(Frame::Plain(line)) => {
                 let label = status.label();
@@ -164,10 +174,22 @@ fn forward_status(
                 }
             }
             Some(Frame::Blocks(blocks)) => {
-                let index = if left { 0 } else { blocks.len() };
-                blocks.insert(index, status.block());
-                writeln!(out, "{separator}{}", serde_json::to_string(blocks)?)?;
-                blocks.remove(index);
+                // The original block list is already valid JSON. Keep its exact
+                // values and avoid parsing and rebuilding every block on each tick.
+                let inner = blocks
+                    .get()
+                    .strip_prefix('[')
+                    .and_then(|value| value.strip_suffix(']'))
+                    .ok_or("Expected an array of i3bar blocks.")?
+                    .trim_ascii();
+                let block = battery_block.get_or_insert_with(|| status.block().to_string());
+                if inner.is_empty() {
+                    writeln!(out, "{separator}[{block}]")?;
+                } else if left {
+                    writeln!(out, "{separator}[{block},{inner}]")?;
+                } else {
+                    writeln!(out, "{separator}[{inner},{block}]")?;
+                }
                 separator = ",";
             }
         }
@@ -192,6 +214,23 @@ mod tests {
     }
 
     #[test]
+    fn announces_click_events_before_waiting_for_the_first_array() {
+        let (reader, mut writer) = io::pipe().unwrap();
+        let (sender, events) = sync_channel(1);
+        let input = thread::spawn(move || send_status(BufReader::new(reader), sender));
+
+        let header = r#"{"version":1,"click_events":true}"#;
+        writeln!(writer, "{header}").unwrap();
+        let event = events
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
+        assert!(matches!(event, Event::Header(line) if line.trim_end() == header));
+        writeln!(writer, "[]").unwrap();
+        assert!(matches!(events.recv(), Ok(Event::Close)));
+        input.join().unwrap();
+    }
+
+    #[test]
     fn preserves_header_and_streams_multiline_updates() {
         let output = wrap(
             b"{\"version\":1,\"click_events\":true}\n[\n[\n{\"full_text\":\"Clock\"}\n], []\n]",
@@ -210,6 +249,18 @@ mod tests {
     }
 
     #[test]
+    fn preserves_original_block_bytes_and_handles_empty_arrays() {
+        let block = r#"{"full_text":"data ],[", "custom":18446744073709551619}"#;
+        let input = format!("{{\"version\":1}}\n[[{block}], [  ]]");
+        for left in [true, false] {
+            let output = wrap(input.as_bytes(), left).unwrap();
+            assert!(output.contains(block));
+            let frames: Value = serde_json::from_str(output.split_once('\n').unwrap().1).unwrap();
+            assert_eq!(frames[1].as_array().unwrap().len(), 1);
+        }
+    }
+
+    #[test]
     fn redraws_quiet_command_only_when_battery_changes() {
         let (sender, events) = sync_channel(8);
         let clock = json!({"name": "clock", "full_text": "12:00"});
@@ -217,7 +268,9 @@ mod tests {
             .send(Event::Header(r#"{"version":1}"#.into()))
             .unwrap();
         sender
-            .send(Event::Update(Frame::Blocks(vec![clock.clone()])))
+            .send(Event::Update(Frame::Blocks(
+                serde_json::value::to_raw_value(&[&clock]).unwrap(),
+            )))
             .unwrap();
         for percent in [75, 75, 74] {
             sender
@@ -253,7 +306,11 @@ mod tests {
 
     #[test]
     fn rejects_missing_array_or_truncated_update() {
-        for input in [b"{\"version\":1}\n{}".as_slice(), b"{\"version\":1}\n[[{"] {
+        for input in [
+            b"{\"version\":1}\n{}".as_slice(),
+            b"{\"version\":1}\n[[{",
+            b"{\"version\":1}\n[{}]",
+        ] {
             assert!(wrap(input, true).is_err());
         }
     }

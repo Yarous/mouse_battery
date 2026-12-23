@@ -5,7 +5,7 @@ set -eu
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
-cp install.sh "$tmp/"
+cp install.sh 70-mouse-battery.rules "$tmp/"
 cp "${1:-${CARGO_TARGET_DIR:-target}/release/mouse-battery}" "$tmp/mouse-battery"
 cd "$tmp"
 export XDG_BIN_HOME="$tmp/install dir"
@@ -13,7 +13,8 @@ export PATH="$XDG_BIN_HOME:$PATH"
 mkdir "$XDG_BIN_HOME"
 installed="$XDG_BIN_HOME/mouse-battery"
 
-run_installer() { sh install.sh --no-panel --no-udev "$@"; }
+rules=--no-udev
+run_installer() { sh install.sh --no-panel "$rules" "$@"; }
 expect_failure() {
     expected=$1
     shift
@@ -33,9 +34,27 @@ printf '#!/bin/sh\nexit 1\n' > "$installed"
 chmod +x "$installed"
 run_installer --local mouse-battery
 cmp mouse-battery "$installed"
-"$installed" --json
+"$installed" --udev-rules > generated.rules
+cmp 70-mouse-battery.rules generated.rules
 expect_failure "does not identify itself" --local /bin/true
 expect_failure "Choose only one" --build --local mouse-battery
+
+# Even a binary that passes --version must preserve the working installation
+# when USB rule generation fails or returns an empty file.
+ln -s /bin/false "$XDG_BIN_HOME/sudo"
+ln -s /bin/false "$XDG_BIN_HOME/doas"
+cat > broken-rules <<'MOCK'
+#!/bin/sh
+case "$1" in
+    --version) ./mouse-battery --version ;;
+    --udev-rules)
+        if [ "$RULE_EXIT" = 1 ]; then echo "partial output"; exit 1; fi ;;
+esac
+MOCK
+for RULE_EXIT in 0 1; do
+    export RULE_EXIT
+    rules=--udev expect_failure "Could not generate USB rules" --local broken-rules
+done
 
 # Supply curl with a local release fixture, including its checksum manifest.
 cat > "$XDG_BIN_HOME/curl" <<'MOCK'

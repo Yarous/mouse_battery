@@ -1,12 +1,16 @@
-use std::{env, fs, io, os::unix::fs::PermissionsExt, path::PathBuf, sync::OnceLock, thread};
+use std::{
+    env, fs, io, os::unix::fs::PermissionsExt, path::PathBuf, sync::OnceLock, thread,
+    time::Duration,
+};
 
-use ksni::{ToolTip, blocking::TrayMethods, menu::StandardItem};
+use ksni::{ToolTip, TrayMethods, menu::StandardItem};
 use tempfile::TempDir;
-use zbus::{Error, blocking::Connection, fdo::RequestNameFlags};
+use zbus::{Error, fdo::RequestNameFlags};
 
 use crate::{
     POLL_INTERVAL, Result,
     bar::{Status, escape_markup},
+    bus,
 };
 
 const MOUSE_ICON: &str = "input-mouse-symbolic";
@@ -14,26 +18,32 @@ const UNAVAILABLE_ICON: &str = "battery-missing-symbolic";
 const UNAVAILABLE: &str = "Battery unavailable";
 const TITLE: &str = "Mouse Battery";
 const INSTANCE: &str = "io.github.Yarous.MouseBattery";
+const TRAY_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub fn run() -> Result<()> {
     // The user service and XDG autostart can both launch during an upgrade.
-    let bus = Connection::session()?;
+    let bus = bus::session()?;
     match bus.request_name_with_flags(INSTANCE, RequestNameFlags::DoNotQueue.into()) {
         Ok(_) => {}
         Err(Error::NameTaken) => return Ok(()),
         Err(error) => return Err(error.into()),
     }
 
-    let tray = Tray {
-        status: Status::read(),
+    let mut reader = crate::battery::Reader::with_session(bus);
+    let mut displayed = Status::read(&mut reader);
+    let item = Tray {
+        status: displayed.clone(),
         icons: OnceLock::new(),
-    }
-    .assume_sni_available(true)
-    .spawn()?;
+    };
+    // ksni opens its own connection to the desktop's tray watcher.
+    let tray = bus::wait(TRAY_TIMEOUT, item.assume_sni_available(true).spawn())??;
     while !tray.is_closed() {
         thread::sleep(POLL_INTERVAL);
-        let status = Status::read();
-        tray.update(|tray| tray.status = status);
+        let status = Status::read(&mut reader);
+        if status != displayed {
+            displayed = status.clone();
+            bus::wait(TRAY_TIMEOUT, tray.update(|tray| tray.status = status))?;
+        }
     }
     Ok(())
 }

@@ -1,5 +1,8 @@
+#![forbid(unsafe_code)]
+
 mod bar;
 mod battery;
+mod bus;
 mod setup;
 mod tray;
 
@@ -21,6 +24,8 @@ Usage: mouse-battery [OPTION]
   --text                  Print a bar label
   --json                  Print one JSON status object
   --watch                 Stream JSON status for custom widgets
+  --watch --waybar        Stream Waybar custom-module JSON
+  --watch --text          Stream a label for text panels
   --waybar                Print Waybar custom-module JSON
   --i3bar                 Stream standalone i3bar/swaybar status
   --i3bar-wrap SIDE CMD   Add a block to an existing status command (left/right)
@@ -43,7 +48,11 @@ fn run() -> Result<()> {
         [arg] => match arg.as_str() {
             "--tray" => tray::run(),
             "--once" => {
-                writeln!(io::stdout(), "{}%", battery::read()?.percent)?;
+                writeln!(
+                    io::stdout(),
+                    "{}%",
+                    battery::Reader::default().read()?.percent
+                )?;
                 Ok(())
             }
             "--text" => bar::once(bar::Format::Text),
@@ -72,6 +81,11 @@ fn run() -> Result<()> {
                 Ok(())
             }
             _ => Err(format!("Unknown option: {arg}. See mouse-battery --help.").into()),
+        },
+        [flag, format] if flag == "--watch" => match format.as_str() {
+            "--waybar" => bar::watch(bar::Format::Waybar),
+            "--text" => bar::watch(bar::Format::Text),
+            _ => Err("Use --watch alone or with --waybar or --text.".into()),
         },
         [flag, side, command] if flag == "--i3bar-wrap" => bar::wrap_i3bar(side, command),
         _ => Err("Invalid arguments. See mouse-battery --help.".into()),

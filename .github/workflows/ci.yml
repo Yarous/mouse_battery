@@ -14,8 +14,8 @@ jobs:
           persist-credentials: false
       - name: Install Rust components
         run: rustup component add --toolchain stable rustfmt clippy
-      - run: cargo +stable fmt --check
-      - run: cargo +stable clippy --locked --all-targets -- -D warnings
+      - run: cargo +stable fmt --all --check
+      - run: cargo +stable clippy --workspace --locked --all-targets -- -D warnings
       - run: cargo +stable test --locked
       - name: Check the minimum supported Rust version
         run: |

@@ -1,0 +1,11 @@
+[package]
+name = "basic-udev"
+version = "0.1.3"
+description = "Minimal sysfs adapter for the hidapi Linux backend in Mouse Battery"
+publish = false
+edition = "2024"
+rust-version = "1.88"
+license = "GPL-3.0-only"
+
+[dev-dependencies]
+tempfile = "3"

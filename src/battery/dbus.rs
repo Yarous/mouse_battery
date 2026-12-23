@@ -1,41 +1,46 @@
-use std::{collections::HashMap, time::Duration};
+use std::collections::HashMap;
 
 use zbus::{
-    blocking::{Connection, Proxy, connection::Builder},
+    blocking::Connection,
     fdo::ManagedObjects,
-    proxy::{CacheProperties, MethodFlags},
+    proxy::MethodFlags,
     zvariant::{OwnedObjectPath, OwnedValue},
 };
 
 use super::Reading;
+use crate::bus::{self, proxy};
 
 type Properties = HashMap<String, OwnedValue>;
 
-pub(super) fn system() -> Option<Reading> {
-    let bus = connect(Builder::system().ok()?)?;
-    upower(&bus).or_else(|| bluez(&bus))
+#[derive(Default)]
+pub(super) struct Reader {
+    system: Option<Connection>,
+    session: Option<Connection>,
 }
 
-fn connect(builder: Builder<'_>) -> Option<Connection> {
-    builder.method_timeout(Duration::from_secs(1)).build().ok()
+impl Reader {
+    pub(super) fn with_session(session: Connection) -> Self {
+        Self {
+            session: Some(session),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn read(&mut self) -> Option<Reading> {
+        connection(&mut self.system, bus::system)
+            .and_then(|bus| upower(bus).or_else(|| bluez(bus)))
+            .or_else(|| openrazer(connection(&mut self.session, bus::session)?))
+    }
 }
 
-fn proxy<'a>(
-    bus: &Connection,
-    name: &'a str,
-    path: &'a str,
-    interface: &'a str,
-) -> Option<Proxy<'a>> {
-    zbus::blocking::proxy::Builder::new(bus)
-        .destination(name)
-        .ok()?
-        .path(path)
-        .ok()?
-        .interface(interface)
-        .ok()?
-        .cache_properties(CacheProperties::No)
-        .build()
-        .ok()
+fn connection(
+    slot: &mut Option<Connection>,
+    connect: fn() -> zbus::Result<Connection>,
+) -> Option<&Connection> {
+    if slot.as_ref().is_none_or(Connection::is_closed) {
+        *slot = connect().ok();
+    }
+    slot.as_ref()
 }
 
 const OPENRAZER: &str = "org.razer";
@@ -45,22 +50,21 @@ const UPOWER: &str = "org.freedesktop.UPower";
 const UPOWER_DEVICE: &str = "org.freedesktop.UPower.Device";
 const BLUEZ: &str = "org.bluez";
 
-pub(super) fn openrazer() -> Option<Reading> {
-    let bus = connect(Builder::session().ok()?)?;
-    let mut serials: Vec<String> = proxy(&bus, OPENRAZER, "/org/razer", "razer.devices")?
+fn openrazer(bus: &Connection) -> Option<Reading> {
+    let mut serials: Vec<String> = proxy(bus, OPENRAZER, "/org/razer", "razer.devices")?
         .call("getDevices", &())
         .ok()?;
 
     serials.sort_unstable();
     serials.iter().find_map(|serial| {
         let path = format!("/org/razer/device/{serial}");
-        let misc = proxy(&bus, OPENRAZER, &path, RAZER_DEVICE)?;
+        let misc = proxy(bus, OPENRAZER, &path, RAZER_DEVICE)?;
         let kind: String = misc.call("getDeviceType", &()).ok()?;
         if kind != "mouse" {
             return None;
         }
 
-        let power = proxy(&bus, OPENRAZER, &path, RAZER_POWER)?;
+        let power = proxy(bus, OPENRAZER, &path, RAZER_POWER)?;
         let percent = percentage(power.call("getBattery", &()).ok()?)?;
         let model = misc
             .call::<_, _, String>("getDeviceName", &())
@@ -126,9 +130,13 @@ fn upower_reading(properties: &Properties) -> Option<Reading> {
 fn bluez(bus: &Connection) -> Option<Reading> {
     // A connected mouse already requires a running BlueZ daemon. Trying to
     // start it on machines without Bluetooth can delay every USB poll.
-    let devices: ManagedObjects = proxy(bus, BLUEZ, "/", "org.freedesktop.DBus.ObjectManager")?
-        .call_with_flags("GetManagedObjects", MethodFlags::NoAutoStart.into(), &())
-        .ok()??;
+    let manager = proxy(bus, BLUEZ, "/", "org.freedesktop.DBus.ObjectManager")?;
+    let devices: ManagedObjects = bus::request(manager.inner().call_with_flags(
+        "GetManagedObjects",
+        MethodFlags::NoAutoStart.into(),
+        &(),
+    ))
+    .ok()??;
     devices
         .iter()
         .filter_map(|(path, interfaces)| {

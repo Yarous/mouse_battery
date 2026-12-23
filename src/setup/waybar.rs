@@ -8,7 +8,7 @@ use super::{Position, shell_quote};
 use crate::Result;
 
 const MODULE: &str = "custom/mouse-battery";
-const GROUPS: [&str; 3] = ["modules-left", "modules-center", "modules-right"];
+const WATCH_ARGS: &str = " --watch --waybar";
 
 pub struct Config {
     doc: CstRootNode,
@@ -58,64 +58,71 @@ impl Config {
     }
 
     pub fn edit(self, indexes: &[usize], position: Position, binary: &str) -> Result<String> {
-        let target = GROUPS[position as usize];
+        let target = position.group();
         for &index in indexes {
             let bar = &self.bars[index];
-            check_unique(bar, |name| GROUPS.contains(&name) || name == MODULE)?;
-            for group in GROUPS {
-                if bar.get(group).is_some() && bar.array_value(group).is_none() {
-                    return Err(format!("Bar {} has a non-array {group}.", index + 1).into());
-                }
-            }
+            check_unique(bar, |name| {
+                Position::GROUPS.contains(&name) || name == MODULE
+            })?;
             if bar.get("include").is_some() && bar.get(target).is_none() {
                 return Err(format!("Bar {} may inherit {target} from an include. Select the included config or add the module there.", index + 1).into());
             }
-            let command = format!("{} --waybar", shell_quote(binary));
             if let Some(module) = bar.get(MODULE) {
                 let obj = module
                     .object_value()
                     .ok_or("The existing Waybar module is not an object.")?;
-                check_unique(&obj, |name| {
-                    matches!(name, "exec" | "return-type" | "interval")
-                })?;
-                for (key, value) in settings(&command) {
-                    if let Some(property) = obj.get(&key) {
-                        if key == "exec" || key == "return-type" {
-                            property.set_value(value);
-                        }
-                    } else {
-                        obj.append(&key, value);
-                    }
-                }
+                update_module(&obj, binary)?;
             } else {
-                bar.append(MODULE, CstInputValue::Object(settings(&command)));
+                bar.append(
+                    MODULE,
+                    CstInputValue::Object(vec![
+                        ("exec".into(), watch_command(binary).into()),
+                        ("return-type".into(), "json".into()),
+                        ("restart-interval".into(), 5.into()),
+                    ]),
+                );
             }
 
-            let mut in_target = false;
-            for group in GROUPS {
-                if let Some(array) = bar.array_value(group) {
-                    for node in array.elements() {
-                        let Some(item) = node.as_string_lit() else {
-                            continue;
-                        };
-                        if item.decoded_value().ok().as_deref() == Some(MODULE) {
-                            if target != group || in_target {
-                                item.remove();
-                            } else {
-                                in_target = true;
-                            }
-                        }
-                    }
-                }
-            }
-            if !in_target {
-                bar.array_value_or_create(target)
-                    .unwrap()
-                    .append(CstInputValue::String(MODULE.into()));
-            }
+            place_module(bar, target, index + 1)?;
         }
         Ok(self.doc.to_string())
     }
+}
+
+fn place_module(bar: &CstObject, target: &str, number: usize) -> Result<()> {
+    let mut in_target = false;
+    for group in Position::GROUPS {
+        let Some(property) = bar.get(group) else {
+            continue;
+        };
+        let array = property
+            .array_value()
+            .ok_or_else(|| format!("Bar {number} has a non-array {group}."))?;
+        // Removing a JSONC element can also remove adjacent comments.
+        let children = array.children();
+        for item in children.iter().filter_map(|node| node.as_string_lit()) {
+            if item.decoded_value().ok().as_deref() != Some(MODULE) {
+                continue;
+            }
+            if target == group && !in_target {
+                in_target = true;
+            } else {
+                item.remove();
+            }
+        }
+        if children
+            .iter()
+            .any(|node| node.is_comment() && node.parent().is_none())
+        {
+            return Err(format!("Moving the module would remove a comment in bar {number}, {group}. Move it manually.").into());
+        }
+    }
+    if !in_target {
+        bar.array_value_or_create(target)
+            .ok_or("Expected an array for the selected Waybar section.")?
+            .append(CstInputValue::String(MODULE.into()));
+    }
+    Ok(())
 }
 
 // CstObject::get returns the first matching key. With duplicates the bar may
@@ -133,17 +140,50 @@ fn check_unique(object: &CstObject, relevant: impl Fn(&str) -> bool) -> Result<(
     Ok(())
 }
 
-fn settings(command: &str) -> Vec<(String, CstInputValue)> {
-    vec![
-        ("exec".into(), CstInputValue::String(command.into())),
-        ("return-type".into(), CstInputValue::String("json".into())),
-        ("interval".into(), CstInputValue::Number("5".into())),
-    ]
+fn watch_command(binary: &str) -> String {
+    format!("exec {}{WATCH_ARGS}", shell_quote(binary))
+}
+
+fn update_module(module: &CstObject, binary: &str) -> Result<()> {
+    check_unique(module, |name| {
+        matches!(
+            name,
+            "exec" | "return-type" | "interval" | "signal" | "restart-interval"
+        )
+    })?;
+    // Waybar waits for the command to finish in interval and signal modes.
+    // Keep those modes, even when setup is run again with a new binary path.
+    let scheduled = module.get("interval").is_some() || module.get("signal").is_some();
+    let restart = module.get("restart-interval").is_some();
+    if scheduled && restart {
+        return Err("Waybar restart-interval conflicts with interval or signal.".into());
+    }
+    let watch = !scheduled
+        && module
+            .get("exec")
+            .and_then(|prop| prop.value()?.as_string_lit()?.decoded_value().ok())
+            .is_some_and(|cmd| cmd.ends_with(WATCH_ARGS));
+    let command = if watch {
+        watch_command(binary)
+    } else {
+        format!("{} --waybar", shell_quote(binary))
+    };
+    for (key, value) in [("exec", command.as_str()), ("return-type", "json")] {
+        if let Some(property) = module.get(key) {
+            property.set_value(value.into());
+        } else {
+            module.append(key, value.into());
+        }
+    }
+    if !scheduled && !restart && !watch {
+        module.append("interval", 5.into());
+    }
+    Ok(())
 }
 
 pub fn snippet(binary: &str) -> String {
     json!({"modules-right": [MODULE], (MODULE): {
-        "exec": format!("{} --waybar", shell_quote(binary)), "return-type": "json", "interval": 5
+        "exec": watch_command(binary), "return-type": "json", "restart-interval": 5
     }})
     .to_string()
 }
@@ -151,6 +191,55 @@ pub fn snippet(binary: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_module_streams_and_stays_continuous_when_moved() {
+        let binary = "/tmp/a's bin";
+        let edit = |source: &str, position, path| {
+            Config::parse(source)
+                .unwrap()
+                .edit(&[0], position, path)
+                .unwrap()
+        };
+        let edited = edit("{}", Position::Right, binary);
+        let config: serde_json::Value = serde_json::from_str(&edited).unwrap();
+        assert_eq!(
+            config,
+            serde_json::from_str::<serde_json::Value>(&snippet(binary)).unwrap()
+        );
+        assert_eq!(
+            config[MODULE]["exec"],
+            r"exec '/tmp/a'\''s bin' --watch --waybar"
+        );
+        assert_eq!(config[MODULE]["restart-interval"], 5);
+        assert!(config[MODULE].get("interval").is_none());
+        assert_eq!(edit(&edited, Position::Right, binary), edited);
+        let moved = edit(&edited, Position::Left, "/new");
+        assert!(moved.contains("exec '/new' --watch --waybar"));
+        assert!(moved.contains("modules-left"));
+    }
+
+    #[test]
+    fn leaves_custom_polling_and_signal_modes_in_place() {
+        for setting in [
+            r#""interval": 45"#,
+            r#""interval": "once""#,
+            r#""signal": 9"#,
+        ] {
+            let source = format!(r#"{{"{MODULE}": {{ "exec": "old", {setting} }} }}"#);
+            let edited = Config::parse(&source)
+                .unwrap()
+                .edit(&[0], Position::Right, "/new")
+                .unwrap();
+            assert!(edited.contains("'/new' --waybar"));
+            assert!(edited.contains(setting));
+            assert!(!edited.contains("restart-interval"));
+            assert_eq!(
+                edited.contains("\"interval\""),
+                setting.contains("\"interval\"")
+            );
+        }
+    }
 
     #[test]
     fn preserves_comments_and_moves_the_module_without_duplication() {
@@ -186,10 +275,27 @@ mod tests {
     }
 
     #[test]
+    fn declines_moves_that_would_delete_inline_comments() {
+        let source = r#"{
+            "modules-left": [
+                "custom/mouse-battery", // This panel is for the laptop
+                "clock"
+            ]
+        }"#;
+        let config = Config::parse(source).unwrap();
+        assert!(config.edit(&[0], Position::Right, "a").is_err());
+        let config = Config::parse(source).unwrap();
+        let edited = config.edit(&[0], Position::Left, "a").unwrap();
+        assert!(edited.contains("// This panel is for the laptop"));
+    }
+
+    #[test]
     fn rejects_duplicate_layout_and_command_keys_in_selected_bars_only() {
         for conflicting in [
             r#"{ "modules-right": [], "modules-right": ["clock"] }"#,
             r#"{ "custom/mouse-battery": { "exec": "a", "exec": "b" } }"#,
+            r#"{ "custom/mouse-battery": { "interval": 5, "restart-interval": 5 } }"#,
+            r#"{ "custom/mouse-battery": { "restart-interval": 5, "restart-interval": 15 } }"#,
         ] {
             let source = format!("[{{}}, {conflicting}]");
             let config = Config::parse(&source).unwrap();

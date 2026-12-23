@@ -114,6 +114,13 @@ case "$version" in
     *) die "The executable does not identify itself as Mouse Battery." ;;
 esac
 [ -z "$tag" ] || [ "$version" = "mouse-battery ${tag#v}" ] || die "Expected $tag, got $version."
+# Keep the previous executable if the upgrade cannot generate its USB rules.
+generated_rules="$tmp/70-mouse-battery.rules"
+if [ "$rules" != no ]; then
+    if ! "$staged" --udev-rules > "$generated_rules" || [ ! -s "$generated_rules" ]; then
+        die "Could not generate USB rules. Rerun with --no-udev to skip them."
+    fi
+fi
 printf '%s\n' "$version"
 mv -f -- "$staged" "$destination"
 staged=
@@ -130,9 +137,8 @@ privileged() {
     fi
 }
 if [ "$rules" != no ]; then
-    "$destination" --udev-rules > "$tmp/70-mouse-battery.rules"
-    if cmp -s "$tmp/70-mouse-battery.rules" "$rule" ||
-        { [ ! -e "$rule" ] && cmp -s "$tmp/70-mouse-battery.rules" /usr/lib/udev/rules.d/70-mouse-battery.rules; }; then
+    if cmp -s "$generated_rules" "$rule" ||
+        { [ ! -e "$rule" ] && cmp -s "$generated_rules" /usr/lib/udev/rules.d/70-mouse-battery.rules; }; then
         printf '%s\n' "USB receiver permissions are already installed."
         rules=no
     elif [ "$rules" = auto ] && [ "$interactive" = yes ] && command -v udevadm >/dev/null 2>&1; then
@@ -144,7 +150,7 @@ fi
 if [ "$rules" = yes ]; then
     if command -v udevadm >/dev/null 2>&1 &&
         privileged mkdir -p /etc/udev/rules.d &&
-        privileged install -m 0644 "$tmp/70-mouse-battery.rules" "$rule" &&
+        privileged install -m 0644 "$generated_rules" "$rule" &&
         privileged udevadm control --reload-rules; then
         printf '%s\n' "USB rules installed. Reconnect the receiver or cable to apply them."
     else

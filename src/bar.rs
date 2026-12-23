@@ -18,7 +18,7 @@ pub enum Format {
     I3,
 }
 
-#[derive(Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Status(Option<battery::Reading>);
 
 impl From<battery::Reading> for Status {
@@ -28,8 +28,8 @@ impl From<battery::Reading> for Status {
 }
 
 impl Status {
-    pub fn read() -> Self {
-        battery::read().map(Self::from).unwrap_or_default()
+    pub fn read(reader: &mut battery::Reader) -> Self {
+        reader.read().map(Self::from).unwrap_or_default()
     }
 
     pub fn percent(&self) -> Option<u8> {
@@ -85,40 +85,56 @@ impl Status {
 }
 
 pub fn escape_markup(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
+    let mut escaped = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            _ => escaped.push(ch),
+        }
+    }
+    escaped
 }
 
 impl Format {
-    fn print(&self, out: &mut impl Write, status: &Status, first: bool) -> io::Result<()> {
+    fn render(&self, status: &Status) -> String {
         match self {
-            Self::Text => writeln!(out, "{}", status.label()),
-            Self::Json => writeln!(out, "{}", status.json(false)),
-            Self::Waybar => writeln!(out, "{}", status.json(true)),
-            Self::I3 => {
-                if first {
-                    writeln!(out, "{{\"version\":1}}\n[")?;
-                }
-                let separator = if first { "" } else { "," };
-                writeln!(out, "{separator}[{}]", status.block())
-            }
-        }?;
-        out.flush()
+            Self::Text => status.label(),
+            Self::Json => status.json(false).to_string(),
+            Self::Waybar => status.json(true).to_string(),
+            Self::I3 => format!("[{}]", status.block()),
+        }
     }
 }
 
 pub fn once(format: Format) -> Result<()> {
-    format.print(&mut io::stdout().lock(), &Status::read(), true)?;
+    let status = Status::read(&mut battery::Reader::default());
+    writeln!(io::stdout(), "{}", format.render(&status))?;
     Ok(())
 }
 
 pub fn watch(format: Format) -> Result<()> {
     let mut out = io::stdout().lock();
-    let mut first = true;
+    let mut reader = battery::Reader::default();
+    let mut previous = None;
+    let mut line = String::new();
+    let mut separator = "";
+    if matches!(format, Format::I3) {
+        writeln!(out, "{{\"version\":1}}\n[")?;
+    }
     loop {
-        format.print(&mut out, &Status::read(), first)?;
-        first = false;
+        let status = Status::read(&mut reader);
+        // Keep the heartbeat for quiet panels and broken pipe detection.
+        if previous.as_ref() != Some(&status) {
+            line = format.render(&status);
+            previous = Some(status);
+        }
+        writeln!(out, "{separator}{line}")?;
+        out.flush()?;
+        if matches!(format, Format::I3) {
+            separator = ",";
+        }
         thread::sleep(POLL_INTERVAL);
     }
 }

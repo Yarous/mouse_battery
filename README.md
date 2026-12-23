@@ -10,12 +10,12 @@ The GitHub release installer supports x86-64 and ARM64 on Linux, including glibc
 curl -fsSL https://github.com/Yarous/mouse_battery/releases/latest/download/install.sh | sh
 ```
 
-You can also download and review `install.sh` from [Releases](https://github.com/Yarous/mouse_battery/releases), then run `sh install.sh`. Pass `--version v0.4.1` to select a release. For an unattended install, pass `--no-panel --no-udev`, then run `mouse-battery --setup` during your desktop session.
+You can also download and review `install.sh` from [Releases](https://github.com/Yarous/mouse_battery/releases), then run `sh install.sh`. Pass `--version v0.4.2` to select a release. For an unattended install, pass `--no-panel --no-udev`, then run `mouse-battery --setup` during your desktop session.
 
 **Debian and Ubuntu.** Download the `.deb` for your architecture from Releases, install it, and run setup as your desktop user. Reconnect a USB receiver or cable if you need direct USB readings.
 
 ```sh
-sudo apt install ./mouse-battery_0.4.1_amd64.deb
+sudo apt install ./mouse-battery_0.4.2_amd64.deb
 mouse-battery --setup
 ```
 
@@ -35,6 +35,8 @@ mouse-battery --setup
 
 Run `mouse-battery --setup` to set up another panel or change the selected section. Setup lists running panels first and looks for custom config paths passed to each process. It asks before writing and saves a backup next to each file it changes. Repeating the same setup leaves an unchanged config alone.
 
+New Waybar and Polybar modules keep one process running. Setup preserves existing polling configurations and custom intervals. To switch an older Waybar module to streaming, use `exec mouse-battery --watch --waybar` as its command, set `return-type` to `json` and `restart-interval` to `5`, and remove `interval` and `signal`. For Polybar use `exec = exec mouse-battery --watch --text`, `tail = true` and `interval = 5`. Use the full executable path if the panel cannot find it on PATH.
+
 If your panel inherits its layout, select the file that defines the module list. When setup encounters conflicting settings or cannot safely edit an expression, it shows a snippet for manual placement.
 
 For **Eww**, add `;; mouse-battery: widget` on its own line inside the desired container. For **Quickshell**, add `// mouse-battery: widget` in the QML layout. Select that file in setup, and the installer replaces the marker with the corresponding widget. Alternatively add `(mouse-battery)` with `(include "./mouse-battery.yuck")` in Eww or `MouseBattery {}` in Quickshell after creating the component with setup.
@@ -52,6 +54,8 @@ mouse-battery --once    # prints the percentage or reports a read error
 mouse-battery --text    # one label for a status bar
 mouse-battery --json    # one JSON status object
 mouse-battery --watch   # a JSON object per line, refreshed every 5 seconds
+mouse-battery --watch --waybar  # stream with markup escaped for Waybar
+mouse-battery --watch --text    # stream one plain label per line
 mouse-battery --waybar  # one JSON object with an escaped tooltip
 mouse-battery --list-usb # supported USB IDs and model names
 ```
@@ -70,7 +74,9 @@ To remove the app, remove the Mouse Battery entry from your panel or restore the
 
 If [UPower](https://upower.freedesktop.org/docs/Device.html) reports a mouse's battery percentage, the indicator can display it. It can also read connected Bluetooth mice through [BlueZ](https://github.com/bluez/bluez/blob/master/doc/org.bluez.Battery.rst) and supported Razer models through [OpenRazer](https://openrazer.github.io/).
 
-One mouse appears in the panel. The indicator takes the first available level from UPower, BlueZ, OpenRazer or direct USB, in that order. It queries BlueZ only when the Bluetooth daemon is running. Service coverage depends on the installed driver and the way the mouse is connected.
+One mouse appears in the panel. The indicator takes the first available level from UPower, BlueZ, OpenRazer or direct USB, in that order. It queries BlueZ only when the Bluetooth daemon is running. Each D-Bus connection attempt and battery request has a one-second timeout, so a stalled service can be skipped. A poll can take longer when it checks several devices or services.
+
+In continuous modes the app reuses D-Bus connections and USB discovery results. It checks the HID device list on each USB poll and refreshes the inventory after a change or one minute. It opens devices for individual readings and checks the charge again even when the last value has not changed.
 
 ### Direct USB models
 
@@ -377,15 +383,19 @@ OpenRazer's reports for the [Basilisk V4 Pro](https://github.com/openrazer/openr
 
 Run the checks from the repository root on Linux with Rust 1.88 or newer.
 
+The workspace patches `basic-udev` with a small [Linux sysfs adapter](crates/hidraw-udev/src/lib.rs) specific to the `hidapi` backend. It reads USB metadata on demand instead of scanning every attribute of every parent device. When updating `hidapi`, check which properties and attributes its Linux backend requests and confirm that `cargo tree -p hidapi` still selects the local adapter.
+
 ```sh
-cargo fmt --check
+cargo fmt --all --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --release --locked
 sh packaging/test-install.sh
 ```
 
-The D-Bus integration test starts a private bus with simulated UPower and BlueZ devices. It skips this check if `dbus-daemon` is missing. The installer test uses a temporary directory and a local release archive. It leaves desktop settings and udev rules untouched.
+The D-Bus integration tests simulate UPower, BlueZ, OpenRazer and a tray host on a private bus. They cover service priority, a slow Bluetooth daemon and the percentage visible to the tray host. Tests that need a private bus skip automatically if `dbus-daemon` is missing. A separate socket test checks the connection timeout.
+
+The installer test uses a temporary directory and a local release archive. It checks that a failed upgrade leaves the previous executable in place. It leaves desktop settings and system udev rules untouched.
 
 ## License
 

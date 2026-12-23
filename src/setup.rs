@@ -24,6 +24,20 @@ enum Position {
 }
 
 impl Position {
+    const GROUPS: [&str; 3] = [
+        Self::Left.group(),
+        Self::Center.group(),
+        Self::Right.group(),
+    ];
+
+    const fn group(self) -> &'static str {
+        match self {
+            Self::Left => "modules-left",
+            Self::Center => "modules-center",
+            Self::Right => "modules-right",
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::Left => "left",
@@ -709,18 +723,13 @@ fn confirm_edit(console: &mut Console, path: &Path, before: &str, after: &str) -
 
 fn tray_host_available() -> bool {
     let watcher = || -> Option<bool> {
-        let bus = zbus::blocking::connection::Builder::session()
-            .ok()?
-            .method_timeout(std::time::Duration::from_secs(1))
-            .build()
-            .ok()?;
-        let proxy = zbus::blocking::Proxy::new(
+        let bus = crate::bus::session().ok()?;
+        let proxy = crate::bus::proxy(
             &bus,
             "org.kde.StatusNotifierWatcher",
             "/StatusNotifierWatcher",
             "org.kde.StatusNotifierWatcher",
-        )
-        .ok()?;
+        )?;
         proxy.get_property("IsStatusNotifierHostRegistered").ok()
     };
     watcher().unwrap_or(false)
