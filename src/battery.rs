@@ -6,22 +6,15 @@ use zbus::blocking::Connection;
 
 pub use hid::{udev_rules, usb_devices};
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Reading {
     pub model: String,
     pub percent: u8,
     pub charging: Option<bool>,
-}
-
-impl Reading {
-    pub fn description(&self) -> String {
-        let status = match self.charging {
-            Some(true) => "charging",
-            Some(false) => "not charging",
-            None => "charging status unknown",
-        };
-        format!("{} ({}%, {status})", self.model, self.percent)
-    }
+    pub minutes_to_full: Option<u64>,
+    pub minutes_to_empty: Option<u64>,
+    /// Local source path to keep charge measurements from different mice separate.
+    pub device_id: String,
 }
 
 /// A poller owns its connections and device inventory, never a battery level.

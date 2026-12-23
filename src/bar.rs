@@ -1,3 +1,4 @@
+mod battery_time;
 mod i3;
 
 pub use i3::wrap_i3bar;
@@ -5,7 +6,7 @@ pub use i3::wrap_i3bar;
 use std::{
     io::{self, Write},
     os::fd::AsFd,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use rustix::event::{PollFd, PollFlags, poll};
@@ -20,30 +21,54 @@ pub enum Format {
     I3,
 }
 
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct Status(Option<battery::Reading>);
+#[derive(Default)]
+pub struct Monitor {
+    reader: battery::Reader,
+    battery_time: battery_time::BatteryTime,
+}
 
+impl Monitor {
+    pub fn new(reader: battery::Reader) -> Self {
+        Self {
+            reader,
+            ..Self::default()
+        }
+    }
+
+    pub fn read(&mut self) -> Status {
+        Status::new(self.reader.read().ok(), &mut self.battery_time)
+    }
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Status {
+    reading: Option<battery::Reading>,
+    estimate: Option<battery_time::Estimate>,
+}
+
+#[cfg(test)]
 impl From<battery::Reading> for Status {
     fn from(reading: battery::Reading) -> Self {
-        Self(Some(reading))
+        Self::new(Some(reading), &mut battery_time::BatteryTime::default())
     }
 }
 
 impl Status {
-    pub fn read(reader: &mut battery::Reader) -> Self {
-        reader.read().map(Self::from).unwrap_or_default()
+    fn new(reading: Option<battery::Reading>, timer: &mut battery_time::BatteryTime) -> Self {
+        let estimate = timer.estimate(reading.as_ref(), Instant::now());
+        Self { reading, estimate }
     }
 
     pub fn percent(&self) -> Option<u8> {
-        self.0.as_ref().map(|reading| reading.percent)
+        self.reading.as_ref().map(|reading| reading.percent)
     }
 
     pub fn charging(&self) -> Option<bool> {
-        self.0.as_ref().and_then(|reading| reading.charging)
+        self.reading.as_ref().and_then(|reading| reading.charging)
     }
 
     pub fn label(&self) -> String {
-        match &self.0 {
+        match &self.reading {
             Some(reading) if reading.charging == Some(true) => {
                 format!("Mouse {}% ⚡", reading.percent)
             }
@@ -53,14 +78,26 @@ impl Status {
     }
 
     pub fn detail(&self) -> String {
-        self.0.as_ref().map_or_else(
-            || "Mouse battery unavailable".into(),
-            battery::Reading::description,
+        let Some(reading) = &self.reading else {
+            return "Mouse battery unavailable".into();
+        };
+        let status = match reading.charging {
+            Some(true) => "charging",
+            Some(false) => "not charging",
+            None => "charging status unknown",
+        };
+        let estimate = match self.estimate {
+            Some(time) => format!(", {time}"),
+            None => String::new(),
+        };
+        format!(
+            "{} ({}%, {status}{estimate})",
+            reading.model, reading.percent
         )
     }
 
     fn class(&self) -> &'static str {
-        match &self.0 {
+        match &self.reading {
             None => "unavailable",
             Some(reading) if reading.charging == Some(true) => "charging",
             Some(reading) if reading.percent <= 15 => "low",
@@ -74,10 +111,10 @@ impl Status {
             "text": self.label(),
             "tooltip": if waybar { escape_markup(&tooltip) } else { tooltip },
             "class": self.class(),
-            "available": self.0.is_some(),
+            "available": self.reading.is_some(),
             "percent": self.percent(),
             "charging": self.charging(),
-            "model": self.0.as_ref().map(|reading| &reading.model),
+            "model": self.reading.as_ref().map(|reading| &reading.model),
         })
     }
 
@@ -111,7 +148,7 @@ impl Format {
 }
 
 pub fn once(format: Format) -> Result<()> {
-    let status = Status::read(&mut battery::Reader::default());
+    let status = Monitor::default().read();
     writeln!(io::stdout(), "{}", format.render(&status))?;
     Ok(())
 }
@@ -133,7 +170,7 @@ fn wait_for_poll(output: &impl AsFd, interval: Duration) -> io::Result<()> {
 
 pub fn watch(format: Format) -> Result<()> {
     let mut out = io::stdout().lock();
-    let mut reader = battery::Reader::default();
+    let mut monitor = Monitor::default();
     let mut previous = None;
     let mut line = String::new();
     let mut separator = "";
@@ -141,7 +178,7 @@ pub fn watch(format: Format) -> Result<()> {
         writeln!(out, "{{\"version\":1}}\n[")?;
     }
     loop {
-        let status = Status::read(&mut reader);
+        let status = monitor.read();
         // Keep the heartbeat for quiet panels, reusing unchanged output.
         if previous.as_ref() != Some(&status) {
             line = format.render(&status);
@@ -181,6 +218,7 @@ mod tests {
             percent: 93,
             charging: None,
             model: "<Model & name>".into(),
+            ..Default::default()
         });
         assert_eq!(status.json(false)["percent"], 93);
         assert!(status.json(false)["charging"].is_null());

@@ -329,6 +329,9 @@ fn read_model(
                 percent,
                 charging,
                 model: model_name.into(),
+                device_id: info.path().to_string_lossy().into_owned(),
+                minutes_to_full: None,
+                minutes_to_empty: None,
             });
         }
         Rapoo(report) => {
@@ -414,6 +417,9 @@ fn read_model(
         }),
         percent,
         charging,
+        device_id: info.path().to_string_lossy().into_owned(),
+        minutes_to_full: None,
+        minutes_to_empty: None,
     })
 }
 

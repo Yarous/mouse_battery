@@ -2,6 +2,16 @@
 
 Mouse Battery shows a wireless mouse's charge in the Linux desktop tray or a status bar. It waits five seconds between battery checks. The tray and compatible widgets show the model and whether the mouse is charging.
 
+## Battery life and charging time
+
+Hover over the tray icon or open its menu to see how long the battery may last, for example `~12 h 30 min left at this rate`. During charging, the same tooltip shows the estimated time to full. Compatible widgets also receive the estimate in the JSON `tooltip`. The panel label stays compact.
+
+- **Reported time.** If UPower provides a positive time for the current charging or discharging state, the indicator uses it immediately.
+- **Measured time.** The tray and `--watch` use the last two to five complete intervals between percentage changes. The first estimate needs three changes in the same direction spanning at least a minute. This can take hours on a long-lasting mouse. A mouse that only reports a percentage, including one connected through BlueZ, can still show remaining runtime after sustained decreases. Estimating time to full requires confirmation that the mouse is charging.
+- **Initial charging estimate.** For the Razer Viper V3 Pro, the indicator assumes a steady rate over the [four hours Razer lists for a full charge](https://dl.razerzone.com/master-guides/RazerSynapse3/VIPERV3PRO-00000192-en.pdf#page=6) until it can measure progress.
+
+Activity, sleep, coarse battery levels and slower charging near full can affect estimates. Some devices provide too few changes to estimate time. Measurements stay in memory and reset on restart, disconnection, a change of device or charging state, or a reversal in the readings. One-shot commands can show a reported time or the initial Viper charging estimate.
+
 ## Install on Linux
 
 The GitHub release installer supports x86-64 and ARM64 on Linux, including glibc and musl distributions. It installs the executable in `${XDG_BIN_HOME:-$HOME/.local/bin}` and opens an interactive setup menu when run in a terminal.
@@ -10,12 +20,12 @@ The GitHub release installer supports x86-64 and ARM64 on Linux, including glibc
 curl -fsSL https://github.com/Yarous/mouse_battery/releases/latest/download/install.sh | sh
 ```
 
-You can also download and review `install.sh` from [Releases](https://github.com/Yarous/mouse_battery/releases), then run `sh install.sh`. Pass `--version v0.5.0` to select a release. For an unattended install, pass `--no-panel --no-udev`, then run `mouse-battery --setup` during your desktop session.
+You can also download and review `install.sh` from [Releases](https://github.com/Yarous/mouse_battery/releases), then run `sh install.sh`. Pass `--version v0.6.0` to select a release. For an unattended install, pass `--no-panel --no-udev`, then run `mouse-battery --setup` during your desktop session.
 
 **Debian and Ubuntu.** Download the `.deb` for your architecture from Releases, install it, and run setup as your desktop user. Reconnect a USB receiver or cable if you need direct USB readings.
 
 ```sh
-sudo apt install ./mouse-battery_0.5.0_amd64.deb
+sudo apt install ./mouse-battery_0.6.0_amd64.deb
 mouse-battery --setup
 ```
 

@@ -9,7 +9,7 @@ use zbus::{Error, fdo::RequestNameFlags};
 
 use crate::{
     POLL_INTERVAL, Result,
-    bar::{Status, escape_markup},
+    bar::{Monitor, Status, escape_markup},
     bus,
 };
 
@@ -29,8 +29,8 @@ pub fn run() -> Result<()> {
         Err(error) => return Err(error.into()),
     }
 
-    let mut reader = crate::battery::Reader::with_session(bus);
-    let mut displayed = Status::read(&mut reader);
+    let mut monitor = Monitor::new(crate::battery::Reader::with_session(bus));
+    let mut displayed = monitor.read();
     let item = Tray {
         status: displayed.clone(),
         icons: OnceLock::new(),
@@ -39,7 +39,7 @@ pub fn run() -> Result<()> {
     let tray = bus::wait(TRAY_TIMEOUT, item.assume_sni_available(true).spawn())??;
     while !tray.is_closed() {
         thread::sleep(POLL_INTERVAL);
-        let status = Status::read(&mut reader);
+        let status = monitor.read();
         if status != displayed {
             displayed = status.clone();
             bus::wait(TRAY_TIMEOUT, tray.update(|tray| tray.status = status))?;
@@ -192,6 +192,7 @@ mod tests {
                 percent: 53,
                 charging,
                 model: "Mouse <A&B>".into(),
+                ..Default::default()
             })
         };
         let mut tray = Tray {

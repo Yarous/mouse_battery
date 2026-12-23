@@ -121,13 +121,25 @@ impl LaptopBattery {
     }
 }
 
-struct PowerMouse;
+struct PowerMouse {
+    model: &'static str,
+    state: u32,
+    time_to_full: i64,
+    time_to_empty: i64,
+}
+
+const TEST_MOUSE: PowerMouse = PowerMouse {
+    model: "Test UPower <mouse>",
+    state: 1,
+    time_to_full: 0,
+    time_to_empty: 0,
+};
 
 #[zbus::interface(name = "org.freedesktop.UPower.Device")]
 impl PowerMouse {
     #[zbus(property)]
     fn model(&self) -> &str {
-        "Test UPower <mouse>"
+        self.model
     }
 
     #[zbus(property, name = "Type")]
@@ -142,7 +154,17 @@ impl PowerMouse {
 
     #[zbus(property)]
     fn state(&self) -> u32 {
-        1
+        self.state
+    }
+
+    #[zbus(property)]
+    fn time_to_full(&self) -> i64 {
+        self.time_to_full
+    }
+
+    #[zbus(property)]
+    fn time_to_empty(&self) -> i64 {
+        self.time_to_empty
     }
 }
 
@@ -221,7 +243,7 @@ fn upower_skips_unrelated_properties_and_checks_the_actual_type() -> TestResult 
                 UPower(&[UPOWER_MOUSE, RECLASSIFIED, BATTERY]),
             )?
             .serve_at(BATTERY, LaptopBattery(queried.clone()))?
-            .serve_at(RECLASSIFIED, PowerMouse)?
+            .serve_at(RECLASSIFIED, TEST_MOUSE)?
             .build()?;
         let output = command.arg("--json").output()?;
         assert!(output.status.success(), "{output:?}");
@@ -230,6 +252,59 @@ fn upower_skips_unrelated_properties_and_checks_the_actual_type() -> TestResult 
         assert!(!queried.load(Ordering::Relaxed));
         Ok(())
     })
+}
+
+fn check_upower_status(mouse: PowerMouse, text: &str, tooltip: &str) -> TestResult {
+    with_bus(|address, command| {
+        let _upower = Builder::address(address)?
+            .name("org.freedesktop.UPower")?
+            .serve_at("/org/freedesktop/UPower", UPower(&[UPOWER_MOUSE]))?
+            .serve_at(UPOWER_MOUSE, mouse)?
+            .build()?;
+        let output = command.arg("--json").output()?;
+        assert!(output.status.success(), "{output:?}");
+        let reading: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(reading["text"], text);
+        assert_eq!(reading["tooltip"], tooltip);
+        Ok(())
+    })
+}
+
+#[test]
+fn charging_viper_shows_initial_time_estimate_only_in_tooltip() -> TestResult {
+    check_upower_status(
+        PowerMouse {
+            model: "Razer Viper V3 Pro",
+            ..TEST_MOUSE
+        },
+        "Mouse 50% ⚡",
+        "Razer Viper V3 Pro (50%, charging, ~2 h to full on a 4 h cycle)",
+    )
+}
+
+#[test]
+fn charging_mouse_shows_upower_time_to_full_in_minutes() -> TestResult {
+    check_upower_status(
+        PowerMouse {
+            time_to_full: 2700,
+            ..TEST_MOUSE
+        },
+        "Mouse 50% ⚡",
+        "Test UPower <mouse> (50%, charging, ~45 min to full)",
+    )
+}
+
+#[test]
+fn discharging_mouse_shows_upower_time_to_empty_in_tooltip() -> TestResult {
+    check_upower_status(
+        PowerMouse {
+            state: 2,
+            time_to_empty: 4500,
+            ..TEST_MOUSE
+        },
+        "Mouse 50%",
+        "Test UPower <mouse> (50%, not charging, ~1 h 15 min left)",
+    )
 }
 
 #[test]
@@ -265,7 +340,7 @@ fn prefers_upower_then_bluez_then_openrazer() -> TestResult {
         assert_eq!(bluetooth["percent"], 73);
         assert!(bluetooth["charging"].is_null());
 
-        upower.object_server().at(UPOWER_MOUSE, PowerMouse)?;
+        upower.object_server().at(UPOWER_MOUSE, TEST_MOUSE)?;
         let power = read();
         assert_eq!(power["model"], "Test UPower <mouse>");
         assert_eq!(power["percent"], 50);
@@ -301,7 +376,14 @@ fn tray_registers_and_displays_the_battery_on_a_private_bus() -> TestResult {
             .method_timeout(Duration::from_secs(3))
             .name("org.freedesktop.UPower")?
             .serve_at("/org/freedesktop/UPower", UPower(&[UPOWER_MOUSE]))?
-            .serve_at(UPOWER_MOUSE, PowerMouse)?
+            .serve_at(
+                UPOWER_MOUSE,
+                PowerMouse {
+                    state: 2,
+                    time_to_empty: 4500,
+                    ..TEST_MOUSE
+                },
+            )?
             .name("org.kde.StatusNotifierWatcher")?
             .serve_at("/StatusNotifierWatcher", Watcher(send))?
             .build()?;
@@ -315,6 +397,12 @@ fn tray_registers_and_displays_the_battery_on_a_private_bus() -> TestResult {
         )?;
         let label: String = item.get_property("XAyatanaLabel")?;
         assert_eq!(label, "50%");
+        type ToolTip = (String, Vec<(i32, i32, Vec<u8>)>, String, String);
+        let tooltip: ToolTip = item.get_property("ToolTip")?;
+        assert_eq!(
+            tooltip.3,
+            "Test UPower &lt;mouse&gt; (50%, not charging, ~1 h 15 min left)"
+        );
         Ok(())
     })
 }
@@ -334,12 +422,47 @@ fn stream_lines(command: &mut Command) -> io::Result<(Daemon, mpsc::Receiver<Str
 }
 
 #[test]
+fn streaming_time_updates_even_when_the_percentage_stays_constant() -> TestResult {
+    with_bus(|address, command| {
+        let host = Builder::address(address)?
+            .name("org.freedesktop.UPower")?
+            .serve_at("/org/freedesktop/UPower", UPower(&[UPOWER_MOUSE]))?
+            .serve_at(
+                UPOWER_MOUSE,
+                PowerMouse {
+                    state: 2,
+                    time_to_empty: 4500,
+                    ..TEST_MOUSE
+                },
+            )?
+            .build()?;
+        let (_watch, output) = stream_lines(command.args(["--watch", "--waybar"]))?;
+        let mouse = host
+            .object_server()
+            .interface::<_, PowerMouse>(UPOWER_MOUSE)?;
+        for time in ["1 h 15 min", "1 h"] {
+            let line = output.recv_timeout(Duration::from_secs(10))?;
+            let status: serde_json::Value = serde_json::from_str(&line)?;
+            assert_eq!(status["text"], "Mouse 50%");
+            assert_eq!(status["class"], "normal");
+            assert_eq!(
+                status["tooltip"],
+                format!("Test UPower &lt;mouse&gt; (50%, not charging, ~{time} left)")
+            );
+            assert!(status.get("device_id").is_none());
+            mouse.get_mut().time_to_empty = 3600;
+        }
+        Ok(())
+    })
+}
+
+#[test]
 fn streaming_panels_follow_device_changes_on_the_same_connection() -> TestResult {
     with_bus(|address, command| {
         let upower = Builder::address(address)?
             .name("org.freedesktop.UPower")?
             .serve_at("/org/freedesktop/UPower", UPower(&[UPOWER_MOUSE]))?
-            .serve_at(UPOWER_MOUSE, PowerMouse)?
+            .serve_at(UPOWER_MOUSE, TEST_MOUSE)?
             .build()?;
         let _bluez = Builder::address(address)?
             .name("org.bluez")?
@@ -380,7 +503,7 @@ fn text_stream_writes_immediately_and_stops_when_the_panel_disconnects() -> Test
         let _upower = Builder::address(address)?
             .name("org.freedesktop.UPower")?
             .serve_at("/org/freedesktop/UPower", UPower(&[UPOWER_MOUSE]))?
-            .serve_at(UPOWER_MOUSE, PowerMouse)?
+            .serve_at(UPOWER_MOUSE, TEST_MOUSE)?
             .build()?;
         let mut watch = Daemon(
             command

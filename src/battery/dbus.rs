@@ -80,6 +80,9 @@ fn openrazer(bus: &Connection) -> Option<Reading> {
             model,
             percent,
             charging,
+            device_id: path.clone(),
+            minutes_to_full: None,
+            minutes_to_empty: None,
         })
     })
 }
@@ -107,11 +110,14 @@ fn upower(bus: &Connection) -> Option<Reading> {
                 return None;
             }
         }
-        upower_reading(&properties.call("GetAll", &(UPOWER_DEVICE,)).ok()?)
+        upower_reading(
+            path.as_str(),
+            &properties.call("GetAll", &(UPOWER_DEVICE,)).ok()?,
+        )
     })
 }
 
-fn upower_reading(properties: &Properties) -> Option<Reading> {
+fn upower_reading(path: &str, properties: &Properties) -> Option<Reading> {
     const EXACT_PERCENTAGE: u32 = 1;
 
     if get::<u32>(properties, "Type").ok()? != Some(MOUSE_KIND)
@@ -124,10 +130,20 @@ fn upower_reading(properties: &Properties) -> Option<Reading> {
     }
 
     let percent = percentage(get::<f64>(properties, "Percentage").ok()??)?;
-    let charging = match get::<u32>(properties, "State").ok().flatten() {
-        Some(1) => Some(true),
-        Some(2..=6) => Some(false),
-        _ => None,
+    // UPower reports signed seconds. Ignore stale times from other states.
+    let minutes = |key| {
+        get::<i64>(properties, key)
+            .ok()
+            .flatten()
+            .filter(|&seconds| seconds > 0)
+            .map(|seconds| (seconds as u64).div_ceil(60))
+    };
+    let state = get::<u32>(properties, "State").ok().flatten();
+    let (charging, minutes_to_full, minutes_to_empty) = match state {
+        Some(1) => (Some(true), minutes("TimeToFull"), None),
+        Some(2) => (Some(false), None, minutes("TimeToEmpty")),
+        Some(3..=6) => (Some(false), None, None),
+        _ => (None, None, None),
     };
     let model = device_name(properties, "Model")
         .or_else(|| device_name(properties, "Vendor").map(|vendor| format!("{vendor} mouse")))
@@ -136,6 +152,9 @@ fn upower_reading(properties: &Properties) -> Option<Reading> {
         model,
         percent,
         charging,
+        device_id: path.to_owned(),
+        minutes_to_full,
+        minutes_to_empty,
     })
 }
 
@@ -153,6 +172,7 @@ fn bluez(bus: &Connection) -> Option<Reading> {
         .iter()
         .filter_map(|(path, interfaces)| {
             let reading = bluez_reading(
+                path.as_str(),
                 interfaces.get("org.bluez.Device1")?,
                 interfaces.get("org.bluez.Battery1")?,
             )?;
@@ -162,7 +182,7 @@ fn bluez(bus: &Connection) -> Option<Reading> {
         .map(|(_, reading)| reading)
 }
 
-fn bluez_reading(device: &Properties, battery: &Properties) -> Option<Reading> {
+fn bluez_reading(path: &str, device: &Properties, battery: &Properties) -> Option<Reading> {
     let appearance = get::<u16>(device, "Appearance").ok()?.unwrap_or(0);
     let class = get::<u32>(device, "Class").ok()?.unwrap_or(0);
     // A dual-mode mouse can advertise generic HID over LE and identify
@@ -184,6 +204,8 @@ fn bluez_reading(device: &Properties, battery: &Properties) -> Option<Reading> {
             .unwrap_or_else(|| "Bluetooth mouse".into()),
         percent,
         charging: None,
+        device_id: path.to_owned(),
+        ..Reading::default()
     })
 }
 
@@ -218,12 +240,49 @@ mod tests {
         properties.insert("BatteryLevel".into(), (1_u32).into());
         properties.insert("Percentage".into(), (49.8_f64).into());
 
-        let reading = upower_reading(&properties).unwrap();
+        let reading = upower_reading("/mouse", &properties).unwrap();
         assert_eq!((reading.percent, reading.charging), (50, None));
         properties.insert("State".into(), (1_u32).into());
-        assert_eq!(upower_reading(&properties).unwrap().charging, Some(true));
+        assert_eq!(
+            upower_reading("/mouse", &properties).unwrap().charging,
+            Some(true)
+        );
         properties.insert("State".into(), (4_u32).into());
-        assert_eq!(upower_reading(&properties).unwrap().charging, Some(false));
+        assert_eq!(
+            upower_reading("/mouse", &properties).unwrap().charging,
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn upower_uses_only_valid_times_for_the_current_state() {
+        let mut properties = Properties::from([
+            ("Type".into(), MOUSE_KIND.into()),
+            ("Percentage".into(), 50_f64.into()),
+        ]);
+        let times = |properties: &Properties| {
+            let reading = upower_reading("/mouse", properties).unwrap();
+            (reading.minutes_to_full, reading.minutes_to_empty)
+        };
+        for (state, key) in [(1_u32, "TimeToFull"), (2, "TimeToEmpty")] {
+            properties.insert("State".into(), state.into());
+            assert_eq!(times(&properties), (None, None));
+            for value in [0_i64.into(), (-1_i64).into(), 3600_u32.into()] {
+                properties.insert(key.into(), value);
+                assert_eq!(times(&properties), (None, None));
+            }
+        }
+        properties.insert("TimeToFull".into(), (61_i64).into());
+        properties.insert("TimeToEmpty".into(), (4500_i64).into());
+        assert_eq!(times(&properties), (None, Some(75)));
+        properties.insert("State".into(), (1_u32).into());
+        assert_eq!(times(&properties), (Some(2), None));
+        for state in [0_u32, 3, 4, 5, 6, 7] {
+            properties.insert("State".into(), state.into());
+            assert_eq!(times(&properties), (None, None));
+        }
+        properties.remove("State");
+        assert_eq!(times(&properties), (None, None));
     }
 
     #[test]
@@ -232,19 +291,19 @@ mod tests {
         properties.insert("Type".into(), (6_u32).into());
         properties.insert("Vendor".into(), Str::from("Razer USA, Ltd").into());
         properties.insert("Percentage".into(), (50_f64).into());
-        assert!(upower_reading(&properties).is_none());
+        assert!(upower_reading("/mouse", &properties).is_none());
 
         properties.insert("Type".into(), (5_u32).into());
         properties.insert("BatteryLevel".into(), (6_u32).into());
-        assert!(upower_reading(&properties).is_none());
+        assert!(upower_reading("/mouse", &properties).is_none());
 
         properties.insert("BatteryLevel".into(), (1_u32).into());
         properties.insert("IsPresent".into(), (false).into());
-        assert!(upower_reading(&properties).is_none());
+        assert!(upower_reading("/mouse", &properties).is_none());
         properties.insert("IsPresent".into(), (true).into());
         properties.insert("Model".into(), Str::from("Mouse").into());
         properties.insert("Vendor".into(), Str::from("Other vendor").into());
-        assert_eq!(upower_reading(&properties).unwrap().percent, 50);
+        assert_eq!(upower_reading("/mouse", &properties).unwrap().percent, 50);
         assert_eq!(percentage(-1.0), None);
         assert_eq!(percentage(f64::NAN), None);
     }
@@ -256,15 +315,16 @@ mod tests {
         device.insert("Connected".into(), (true).into());
         device.insert("Appearance".into(), (0x03c2_u16).into());
         battery.insert("Percentage".into(), (73_u8).into());
-        let reading = bluez_reading(&device, &battery).unwrap();
+        let reading = bluez_reading("/mouse", &device, &battery).unwrap();
         assert_eq!((reading.percent, reading.charging), (73, None));
+        assert_eq!(reading.device_id, "/mouse");
         device.insert("Appearance".into(), (0x03c1_u16).into());
-        assert!(bluez_reading(&device, &battery).is_none());
+        assert!(bluez_reading("/mouse", &device, &battery).is_none());
         device.insert("Appearance".into(), (0_u16).into());
         device.insert("Class".into(), (0x0580_u32).into());
-        assert!(bluez_reading(&device, &battery).is_some());
+        assert!(bluez_reading("/mouse", &device, &battery).is_some());
         device.insert("Connected".into(), (false).into());
-        assert!(bluez_reading(&device, &battery).is_none());
+        assert!(bluez_reading("/mouse", &device, &battery).is_none());
     }
 
     #[test]
@@ -274,18 +334,21 @@ mod tests {
             ("Appearance".into(), 0x03c0_u16.into()),
         ]);
         let battery = Properties::from([("Percentage".into(), 64_u8.into())]);
-        assert!(bluez_reading(&device, &battery).is_none());
+        assert!(bluez_reading("/mouse", &device, &battery).is_none());
         for class in [0x0540_u32, 0x0594, 0x05c0] {
             // Keyboard, digitizer tablet and combined keyboard/pointing device.
             device.insert("Class".into(), class.into());
-            assert!(bluez_reading(&device, &battery).is_none());
+            assert!(bluez_reading("/mouse", &device, &battery).is_none());
         }
         device.insert("Class".into(), 0x002580_u32.into());
-        assert_eq!(bluez_reading(&device, &battery).unwrap().percent, 64);
+        assert_eq!(
+            bluez_reading("/mouse", &device, &battery).unwrap().percent,
+            64
+        );
         device.insert("Appearance".into(), 0x03c1_u16.into());
-        assert!(bluez_reading(&device, &battery).is_none());
+        assert!(bluez_reading("/mouse", &device, &battery).is_none());
         device.remove("Appearance");
         device.insert("Class".into(), 0x0594_u32.into());
-        assert!(bluez_reading(&device, &battery).is_none());
+        assert!(bluez_reading("/mouse", &device, &battery).is_none());
     }
 }

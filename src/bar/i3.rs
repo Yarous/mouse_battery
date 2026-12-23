@@ -7,7 +7,7 @@ use std::{
 
 use serde_json::{Value, value::RawValue};
 
-use super::{Status, wait_for_poll};
+use super::{Monitor, Status, wait_for_poll};
 use crate::{POLL_INTERVAL, Result};
 
 enum Frame {
@@ -42,18 +42,15 @@ pub fn wrap_i3bar(side: &str, command: &str) -> Result<()> {
     let (sender, events) = sync_channel(1);
     let poll = sender.clone();
     thread::spawn(move || send_status(input, sender));
-    let mut reader = crate::battery::Reader::default();
-    let initial = Status::read(&mut reader);
+    let mut monitor = Monitor::default();
+    let initial = monitor.read();
     thread::spawn(move || {
         loop {
             if let Err(error) = wait_for_poll(&io::stdout(), POLL_INTERVAL) {
                 let _ = poll.send(Event::Done(Err(error.into())));
                 break;
             }
-            if poll
-                .send(Event::Battery(Status::read(&mut reader)))
-                .is_err()
-            {
+            if poll.send(Event::Battery(monitor.read())).is_err() {
                 break;
             }
         }
@@ -312,6 +309,7 @@ mod tests {
                     percent,
                     charging: None,
                     model: "Mouse".into(),
+                    ..Default::default()
                 })))
                 .unwrap();
         }
